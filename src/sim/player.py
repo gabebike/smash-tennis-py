@@ -277,7 +277,19 @@ class Player:
         # se jugaban los saques (medido: 120 puntos de 1 golpe, todos desde
         # z=12.2, solo familia SERVICE).
         viene = (b.vz * self.lado) > -0.5 or b.speed() < 8.0
-        if volley and en_mi_campo and viene and \
+        #
+        # Y hay que ESPERAR a que la pelota suba. La raqueta llega a la
+        # pelota en cuanto esta toca el suelo, asi que sin esto la IA
+        # golpeaba a 0.12-0.22 m de altura, recien rebotada, y desde ahi no
+        # hay arco posible para pasar una red que esta a 7.8 m y 0.92 m de
+        # alto. Medido: 100 de 107 puntos acababan con la pelota parandose
+        # en z=0.0, o sea yendo contra la red, siempre en el tercer golpe y
+        # con el mismo patron:
+        #   SAQUE(z=12.2) H-VOLLEY(z=-3.9, y=0.22) H-VOLLEY(z=7.8, y=0.12)
+        # Un jugador de verdad deja rebotar y golpea a la altura de la
+        # cintura, de 0.8 a 1.2 m.
+        altura_ok = b.y > 0.55 or (abs(b.z) < 3.0 and b.y > 0.35)
+        if volley and en_mi_campo and viene and altura_ok and \
                 self.puede_alcanzar(b.x, b.z, b.y):
             # elegir boton segun altura y distancia a la red
             cerca = abs(b.z) < 3.2
@@ -457,15 +469,21 @@ def intercepcion(b, lado: int, max_t: float = 2.5):
     dt = 1 / 120
     pasos = int(max_t / dt)
 
-    # Los dos candidatos se guardan por separado. Antes el de fondo exigia
-    # "emergencia is None", y como el de emergencia se rellena en cuanto la
-    # pelota pasa la red a una altura golpeable (o sea SIEMPRE, a 0.4 m de la
-    # red), el de fondo nunca se devolvia. Medido: el 90% de los golpes
-    # salen a menos de 5 m de la red (mediana 0.7 m), y como ademas la
-    # velocidad del golpe se limita al espacio disponible, los golpes de
-    # fondo salian a 8-11 m/s en vez de los 25 del original.
+    # El punto de fondo es DONDE SE GOLPEA la pelota, no donde rebota. Con
+    # la regla de altura minima (y > 0.55 m, para no pegarle en el suelo) la
+    # pelota rebota en -4.66 pero no es golpeable hasta z=-7.6: devolviendole
+    # el punto de rebote, el receptor se quedaba 2 m corto y la pelota se
+    # iba 15 m hasta el fondo. Medido: 117 de 120 puntos acababan sin que
+    # nadie devolviera el saque.
+    #
+    #   reboto = True en cuanto la pelota toca el suelo en NUESTRO campo
+    #   fondo  = primer punto posterior a ese rebote, a altura de golpeo
+    #
+    # Si la pelota no llega a rebotar en nuestro campo (una volea) se
+    # devuelve el punto de emergencia, que esta junto a la red.
     emergencia = None
     fondo = None
+    reboto = False
     rebote_vz = 0.0
     for _ in range(pasos):
         sp = math.sqrt(vx * vx + vy * vy + vz * vz)
@@ -478,16 +496,18 @@ def intercepcion(b, lado: int, max_t: float = 2.5):
         z += vz * dt
         if y <= BALL_R:
             y = BALL_R
-            # primer rebote en NUESTRO campo: este es el punto de fondo, que
-            # es donde se juega de verdad
-            if z * lado > 0.5 and fondo is None:
-                fondo = (x, z + 0.55 * lado)
+            if z * lado > 0.5:
+                reboto = True
             vy = -vy * 0.78
             vx *= 0.86
             vz *= 0.86
             rebote_vz = vz
-        elif emergencia is None and z * lado > 0.30 and 0.04 <= y <= 1.75:
-            emergencia = (x, z)
+        else:
+            if fondo is None and reboto and z * lado > 0.30 and 0.55 <= y <= 1.75:
+                fondo = (x, z)
+            elif (emergencia is None and not reboto and z * lado > 0.30
+                    and 0.55 <= y <= 1.75):
+                emergencia = (x, z)
 
     # Si el rebote es muy lento ya no hay tiempo de llegar: mejor el punto de
     # emergencia, que esta junto a la red, que quedarse a medio campo sin

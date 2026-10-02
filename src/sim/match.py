@@ -286,7 +286,7 @@ class Partido:
         if d_red >= court.BASELINE_HALF or sp <= 1.0:
             d_red = 99.0                      # sin limite que aplicar
         for _vuelta in range(3):
-            if d_red < 6.5:
+            if d_red < 12.0:
                 vh = max(4.0, sp * math.cos(la))
                 # d_real puede ser 0 si la pelota esta justo en el plano de
                 # la red: sin este minimo el tiempo a la red sale 0 y hay
