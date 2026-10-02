@@ -203,10 +203,15 @@ class Player:
                     self.vz += (dz / d) * ACEL * dt * 0.6
                     self.vx = max(-spd, min(spd, self.vx))
                     self.vz = max(-spd, min(spd, self.vz))
-                # apuntar al otro lado
-                self.dir_actual = math.atan2(
-                    -b.x if abs(b.x) < 0.1 else (0 - b.x),
-                    (-self.lado) * 1.0)
+                # Apuntar al cuadro de saque DIAGONAL del receptor.
+                #
+                # Antes usaba atan2(-b.x, -lado): el segundo termino era una
+                # magnitud de 1 en vez de la distancia real hasta el objetivo,
+                # asi que el angulo salia enorme (unos 65 grados) y la
+                # pelota se iba lateralmente fuera de la pista.
+                tx = -b.x * 0.8 if abs(b.x) > 0.1 else 0.0
+                tz = -b.z * 0.92
+                self.dir_actual = math.atan2(tx - b.x, tz - b.z)
                 # golpear cuando la pelota esta en el punto alto
                 if b.y > 1.15 and b.vy > 0 and self.swing_t <= 0:
                     self.intentar_golpe(partido, 'A')
@@ -234,31 +239,79 @@ class Player:
 
     # ------------------------------------------------------------------
     def _apuntar(self, partido, b) -> float:
+        """Direccion del golpe, en angulo de MARCO DE MUNDO (ver golpear()).
+
+        Apunta al hueco del lado contrario, con algo de dispersion: una IA
+        que nunca falla produce rallies de 25 golpes de media y un arbitro
+        que no llama nunca, que no es tennis. El error crece cuando el
+        objetivo esta lejos, que es cuando un humano fallaria.
+        """
         hw = court.half_width(partido.dobles)
-        # elegir un lado alternando segun el id del jugador
+        # alternar lado para no quedarse siempre en la misma diagonal
         signo = -1 if (self.idx % 2 == 0) else 1
-        objetivo_x = signo * hw * 0.75
-        objetivo_z = -(6.5 * self.lado)
+        if self.rng.random() < 0.35:
+            signo = -signo
+        # dentro del campo, sin pegarse a la linea
+        objetivo_x = signo * hw * self.rng.uniform(0.35, 0.72)
+        objetivo_z = -(self.rng.uniform(4.2, 9.5) * self.lado)
+
         dx = objetivo_x - self.x
         dz = objetivo_z - self.z
-        return math.atan2(dx, dz if abs(dz) > 0.2 else 0.2)
+        ang = math.atan2(dx, dz)
+
+        # dispersion, mayor cuanto mas lejos esta el objetivo
+        d = math.hypot(dx, dz)
+        ang += self.rng.gauss(0.0, 0.035 + 0.010 * d)
+        return ang
 
     def ai_posicionar(self, dt: float, partido, b):
-        # predecir donde caera la pelota
-        px, pz = self._predecir(b, partido)
+        """Colocarse para interceptar la pelota en su lado.
+
+        Antes apuntaba al punto de caida con un sesgo del 18% al centro, lo
+        que garantizaba llegar corto: la pelota ya habia rebotado y el
+        receptor no podia devolverla.
+
+        Lo que faltaba ademas era FIJAR el objetivo. recalculando
+        intercepcion() cada frame el punto va moviendose con la pelota y el
+        jugador se queda oscilando sin llegar a ninguna parte. Ahora el
+        objetivo se recalcula solo cuando cambia la situacion (la pelota
+        cruza hacia nuestro lado, rebota, o el objetivo envejece).
+        """
         hw = court.half_width(partido.dobles)
-        px = max(-hw - 0.8, min(hw + 0.8, px))
-        # ir hacia la pelota, pero con un sesgo hacia el centro
-        gx = px * 0.82
-        gz = pz
-        dx = gx - self.x
-        dz = gz - self.z
+        cruza_hacia_mi = (b.z + b.vz * 0.25) * self.lado > 0.0
+        viejo = getattr(self, '_obj', None)
+        edad = partido.t - getattr(self, '_obj_t', -99.0)
+
+        if viejo is None or not cruza_hacia_mi or edad > 0.35:
+            obj = intercepcion(b, self.lado)
+            if obj is not None:
+                self._obj = obj
+                self._obj_t = partido.t
+            elif not cruza_hacia_mi:
+                # la pelota no va a venir a nuestro lado: posicion de espera,
+                # ligeramente abierta hacia donde esta la pelota
+                self._obj = (max(-hw - 0.4, min(hw + 0.4, b.x * 0.45)),
+                             2.2 * self.lado)
+                self._obj_t = partido.t
+            # si cruza hacia mi pero aun no hay punto valido, se conserva el
+            # objetivo anterior: es mejor commitirse que perseguir la pelota
+            viejo = getattr(self, '_obj', None)
+
+        px, pz = viejo if viejo else (0.0, 2.2 * self.lado)
+        px = max(-hw - 0.4, min(hw + 0.4, px))
+        if pz * self.lado < 0.35:
+            pz = 0.8 * self.lado
+
+        dx = px - self.x
+        dz = pz - self.z
         d = math.hypot(dx, dz)
-        if d > 0.45:
-            nx, nz = dx / d, dz / d
+        if d > 0.25:
+            # acelerar con mas fuerza cuanto mas lejos este el objetivo:
+            # sin esto el jugador se queda corto en los golpes largos
+            prisa = min(1.0, d / 2.5)
+            self.vx += (dx / d) * ACEL * dt * (0.6 + 0.9 * prisa)
+            self.vz += (dz / d) * ACEL * dt * (0.6 + 0.9 * prisa)
             spd = VEL_BASE * self.vel
-            self.vx += nx * ACEL * dt * 0.5
-            self.vz += nz * ACEL * dt * 0.5
             self.vx = max(-spd, min(spd, self.vx))
             self.vz = max(-spd, min(spd, self.vz))
         if abs(dz) > 0.15:
@@ -282,3 +335,44 @@ class Player:
 
 def dt_safe() -> float:
     return 1 / 60
+
+
+# ----------------------------------------------------------------------
+def intercepcion(b, lado: int, max_t: float = 2.5):
+    """PRIMER punto del vuelo que cae en el lado del jugador y a una altura
+    golpeable. Devuelve (x, z) o None.
+
+    Esto es lo que arregla los rallies de 2-3 golpes. La IA apuntaba al punto
+    de caida en el suelo (demasiado tarde: la pelota ya ha rebotado) y con un
+    sesgo del 18% hacia el centro, asi que llegaba siempre corto. Y como la
+    pelota va a ~19 m/s contra 6,2 m/s del jugador, hay que estar YA colocado
+    cuando llega en vez de correr a por ella.
+
+    Replica la fisica real de ball.py (gravedad + drag cuadratico + rebote)
+    para que la prediccion case con la simulacion.
+    """
+    from .ball import AIR_RHO, AREA, BALL_R, CD, G, MASS
+    kd = 0.5 * AIR_RHO * CD * AREA / MASS
+
+    x, y, z = b.x, b.y, b.z
+    vx, vy, vz = b.vx, b.vy, b.vz
+    dt = 1 / 120
+    pasos = int(max_t / dt)
+
+    for _ in range(pasos):
+        sp = math.sqrt(vx * vx + vy * vy + vz * vz)
+        kk = kd * sp
+        vx += -kk * vx * dt
+        vy += (-G - kk * vy) * dt
+        vz += -kk * vz * dt
+        x += vx * dt
+        y += vy * dt
+        z += vz * dt
+        if y <= BALL_R:
+            y = BALL_R
+            vy = -vy * 0.78
+            vx *= 0.86
+            vz *= 0.86
+        if z * lado > 0.30 and 0.04 <= y <= 1.75:
+            return x, z
+    return None

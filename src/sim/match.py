@@ -47,7 +47,10 @@ class Partido:
         self.rng = random.Random(semilla)
         self.dobles = dobles
         self.sets_a_ganar = sets_a_ganar
-        self.n_humanos = max(1, min(4, n_humanos))
+        # 0 humanos es legitimo (partido CPU contra CPU). Antes el minimo era
+        # 1, lo que hacia imposible jugar solo y dejaba el partido colgado en
+        # ESPERA_SAQUE para siempre: el unico "humano" no hacia su saque.
+        self.n_humanos = max(0, min(4, n_humanos))
 
         cc = court.COURTS
         cd = next((c for c in cc if c['key'] == court_key), cc[0])
@@ -182,12 +185,25 @@ class Partido:
         self.ultimo_golpe = sh
         self.ultimo_jugador = jugador.idx
 
-        # direccion: 0 = al frente, pi = hacia atras
+        # --- direccion
+        #
+        # IMPORTANTE: todos los que llaman pasan un angulo en MARCO DE MUNDO
+        # (atan2(dx, dz) con la z del mundo). Antes gol pear lo interpretaba
+        # como angulo RELATIVO AL JUGADOR y multiplicaba uz por un factor que
+        # dependia de en que lado estaba la pelota, de modo que el mismo
+        # "apuntar a la esquina" mandaba la pelota al campo contrario. Asi la
+        # pelota se iba 12 m de lado (la pista tiene 8,23 m de ancho) y el
+        # arbitro no llamaba nada porque nunca cruzaba la red.
         ang = direccion
         ux = math.sin(ang)
-        uz = math.cos(ang) * (1 if (b.z * jugador.lado) >= 0 else -1)
-        if abs(uz) < 0.2:
-            uz = 0.2 if uz >= 0 else -0.2
+        uz = math.cos(ang)
+        # la pelota nunca debe salir hacia el propio campo del jugador
+        if uz * jugador.lado > 0.0:
+            ang += math.pi
+            ux = math.sin(ang)
+            uz = math.cos(ang)
+        if abs(uz) < 0.28:
+            uz = 0.28 if uz >= 0 else -0.28
         n = math.hypot(ux, uz)
         ux, uz = ux / n, uz / n
 
@@ -223,40 +239,61 @@ class Partido:
         b = self.ball.ball
         c = self.ref.arbitrar(b.x, b.z, self.dobles, b.speed(),
                              b.crossed_net)
-        if c is None and b.bounces >= 2:
-            self._punto(self.ultimo_jugador)
-        elif c is not None:
-            self._punto(self.ultimo_jugador, c)
+        if c is not None:
+            # el arbitro ve una falta del que golpeo: el punto es del rival
+            self._falla(self.ultimo_jugador, c)
+            return
+        if b.bounces < 2:
+            return
+        # doble rebote. Los dos casos estaban invertidos: un golpe que el
+        # receptor no devuelve daba el punto al receptor.
+        if b.crossed_net:
+            # llego al campo contrario y nadie la devolvio: gana el que golpeo
+            self._gana(self.ultimo_jugador)
+        else:
+            # no llego a cruzar la red: fallo del que golpeo
+            self._falla(self.ultimo_jugador)
 
     def _revisar_fuera(self):
         b = self.ball.ball
         if self.estado != Estado.RALLY:
             return
         if b.y > 8.0 or abs(b.x) > court.COURT_W_DBL + 8:
-            self._punto(self.ultimo_jugador, referee.Call.OUT_VANISH)
+            self._falla(self.ultimo_jugador, referee.Call.OUT_VANISH)
 
     # ------------------------------------------------------------------
     def falta_saque(self):
         self.faults += 1
         self.ref.announce(referee.Call.FAULT)
         if self.faults >= 2:
-            self._punto(1 - self._equipo_de(self.serve_index),
-                        referee.Call.FAULT)
+            # la falta es del servidor: el punto es del rival. Antes se
+            # pasaba "1 - equipo" a _punto(), que esperaba un indice de
+            # jugador, y el punto acababa yendole al propio servidor.
+            self._falla(self.serve_index, referee.Call.FAULT)
 
     # ------------------------------------------------------------------
-    def _punto(self, jugador_idx: int | None,
-               call: referee.Call | None = None):
+    def _gana(self, ganador_idx: int | None,
+              call: referee.Call | None = None):
+        """El punto es PARA jugador_idx."""
         if self.estado == Estado.PUNTO or self.estado == Estado.FIN_PARTIDO:
             return
-        eq = self._equipo_de(jugador_idx) if jugador_idx is not None else 0
-        opp = self.equipos[1 - eq]
-        opp.puntos_set += 1
-        self.punto_ganador = jugador_idx
+        eq = self._equipo_de(ganador_idx) if ganador_idx is not None else 0
+        self.equipos[eq].puntos_set += 1
+        self.punto_ganador = ganador_idx
         if call is not None:
             self.ref.announce(call)
         self.estado = Estado.PUNTO
         self.punto_t = self.t
         self.log.append(f'{call.value if call else "punto"} -> equipo {eq}')
+
+    def _falla(self, perdedor_idx: int | None,
+               call: referee.Call | None = None):
+        """El punto es para el RIVAL de perdedor_idx."""
+        if perdedor_idx is None:
+            self._gana(None, call)
+            return
+        self._gana(perdedor_idx + 1 if perdedor_idx % 2 == 0 else perdedor_idx - 1,
+                   call)
 
     @staticmethod
     def _equipo_de(jugador_idx: int | None) -> int:

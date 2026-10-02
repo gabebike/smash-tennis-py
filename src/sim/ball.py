@@ -57,6 +57,8 @@ class BallSim:
         self.surface = surface or SURFACES['hard']
         self.fixed_dt = fixed_dt
         self.events: list[str] = []
+        # subpasos que quedan sin comprobar la red tras chocar con ella
+        self._net_skip = 0
         # subpasos para CCD: a alta velocidad el paso fijo puede atravesar
         # el suelo o la red en un solo frame
         self.max_step = 0.02
@@ -89,6 +91,8 @@ class BallSim:
         b = self.ball
         if not b.alive:
             return
+        if self._net_skip > 0:
+            self._net_skip -= 1
         s = self.surface
 
         # --- gravedad
@@ -114,6 +118,9 @@ class BallSim:
             ay += -am * b.vz
             az += am * b.vy
 
+        # posicion antes de integrar: hace falta para el cruce de la red
+        pz, py = b.z, b.y
+
         # --- integracion (Euler semi-implícito)
         b.vx += ax * dt
         b.vy += ay * dt
@@ -126,7 +133,7 @@ class BallSim:
         b.spin *= (1.0 - 0.35 * dt)
 
         # --- red
-        if net_check and self._cruza_red(b):
+        if net_check and self._net_skip <= 0 and self._cruza_red(b, pz, py):
             self._resolver_red(b)
 
         # --- suelo
@@ -134,28 +141,36 @@ class BallSim:
             self._resolver_suelo(b)
 
     # ------------------------------------------------------------------
-    def _cruza_red(self, b: Ball) -> bool:
-        """True si la pelota atraviesa el plano z=0 en este subpaso."""
+    def _cruza_red(self, b: Ball, pz: float, py: float) -> bool:
+        """True si la pelota atraviesa el plano z=0 en este subpaso.
+
+        Antes el estado anterior (self._prev_z) se guardaba UNA sola vez y
+        solo se reiniciaba dentro de _resolver_red; ademas guardar_prev()
+        no se llamaba desde ningun sitio. La deteccion de cruce estaba rota,
+        asi que crossed_net no se ponia casi nunca y el arbitro -- que sale
+        temprano cuando la pelota no ha cruzado la red -- no llamaba nunca.
+        Ahora el subpaso anterior se pasa por parametro.
+        """
         from .court import net_top_at
-        prev_z = getattr(self, '_prev_z', None)
-        if prev_z is None:
-            self._prev_z = b.z
+        if (pz < 0) == (b.z < 0):
             return False
-        if (prev_z < 0) != (b.z < 0):
-            # interpolar la fraccion de cruce
-            t = (0.0 - prev_z) / (b.z - prev_z) if b.z != prev_z else 0.5
-            xc = getattr(self, '_prev_x', b.x) + (b.x - getattr(self, '_prev_x', b.x)) * t
-            yc = getattr(self, '_prev_y', b.y) + (b.y - getattr(self, '_prev_y', b.y)) * t
-            return yc <= net_top_at(xc)
-        return False
+        # _resolver_red() es quien decide si pasa, toca la cinta o rebota.
+        # Aqui solo hay que avisar de que el plano z=0 se ha atravesado.
+        # Antes se devolvia "yc <= net_top_at(b.x)", o sea True solo cuando
+        # la pelota pasaba POR DEBAJO de la red: al superarla limpia no se
+        # llamaba a _resolver_red, crossed_net no se ponia a True y el
+        # arbitro no llegaba a hacer ninguna falta.
+        return True
 
     # ------------------------------------------------------------------
     def _resolver_red(self, b: Ball):
         from .court import net_top_at
-        self._prev_z = 0.0
         b.z = 0.0
         b.touched_net = True
         b.net_tap += 1
+        # tras chocar con la red hay que ignorar los siguientes subpasos: la
+        # pelota rebota y volveria a "cruzar" el plano z=0
+        self._net_skip = 4
         y = b.y
         h = net_top_at(b.x)
         if y <= h * 0.55:
