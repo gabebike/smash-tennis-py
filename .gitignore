@@ -1,4 +1,11 @@
+# artefactos de PyInstaller: se regeneran con empaquetar.py
+build/
+dist/
+*.spec
+
+# capturas y temporales
 shots/
+shots_*/
+*.png
 __pycache__/
 *.pyc
-
