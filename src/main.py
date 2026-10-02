@@ -27,10 +27,11 @@ from src.sim.match import Partido, Estado
 from src.render import sprites
 from src.render.camera import Camera
 from src.render.hud import HUD
+from src.sim.ball import BALL_R
 
 W, H = 800, 600
 FPS = 60
-VER = '0.0.1'
+VER = '0.1.0'
 
 
 # color de fondo por escenario (court.COURTS[].backdrop)
@@ -85,26 +86,31 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
     p.update(dt)
 
     # --- pintar
-    screen.fill((46, 118, 40))
+    screen.fill(FONDO.get(p.court_def['backdrop'], (36, 74, 52)))
     cam.calc()
     cx, cy = cam.cx, cam.y_near
-    x0, y0, w, h = cam.rect
-    sprites.dibujar_pista(screen, cam.rect, p.court_def['key'],
+    sprites.dibujar_pista(screen, cam, p.court_def['key'],
                           p.surface.name, p.ball.ball, True)
-    # sombra de la pelota
+    # sombra de la pelota, en el suelo
     sx, sy, _ = cam.proyectar(p.ball.ball.x, p.ball.ball.z)
-    sh = pygame.Surface((16, 5), pygame.SRCALPHA)
-    pygame.draw.ellipse(sh, (0, 0, 0, 90), pygame.Rect(0, 0, 16, 5))
-    screen.blit(sh, (sx - 8, sy - 2))
-    # red
-    yr = cam.y_red()
-    wr = int(cam.w_near * 0.52)
-    sprites.dibujar_red(screen, cx, yr, wr)
+    esc_s = max(4, int(cam.px_m_vertical(p.ball.ball.z) * 0.33))
+    sh = pygame.Surface((esc_s * 2, max(2, esc_s // 2)), pygame.SRCALPHA)
+    pygame.draw.ellipse(sh, (0, 0, 0, 90),
+                        pygame.Rect(0, 0, esc_s * 2, max(2, esc_s // 2)))
+    screen.blit(sh, (sx - esc_s, sy - max(2, esc_s // 2) // 2))
+    # red, con la altura real de 0.914 m
+    sprites.dibujar_red(screen, cx, cam.y_red(), int(cam.ancho_red()),
+                        cam.px_m_vertical(0.0) * court.NET_HEIGHT)
 
-    # jugadores ordenados por profundidad (los de lejos primero)
+    # jugadores ordenados por profundidad (los de lejos primero).
+    # La escala del sprite sale del EJE VERTICAL, que es el que codifica la
+    # altura: usar la escala horizontal (3.8 veces mayor en el centro de la
+    # pista) hacia que los jugadores fuesen desproporcionados de lejos.
     for j in sorted(p.jugadores, key=lambda j: j.z):
-        sx, sy, e = cam.proyectar(j.x, j.z)
-        esc = max(1, int(round(e * 3.0)))
+        sx, sy, _e = cam.proyectar(j.x, j.z)
+        alto = 1.80 * cam.px_m_vertical(j.z)          # 1.80 m de alto
+        # sprite_jugador mide 20*escala px de alto
+        esc = max(1, int(round(alto / 20.0)))
         sp = sprites.sprite_jugador(j.ch, esc)
         screen.blit(sp, (sx - sp.get_width() // 2, sy - sp.get_height() + 2))
         if j.swing_t > 0:
@@ -113,9 +119,14 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
             screen.blit(rq, (sx + esc * 3, sy - sp.get_height() + 4))
 
     # pelota
+    #
+    # Se dibuja unas 3 VECES mas grande que su tamano real. Medido en el
+    # original: el blob amarillo ocupa de 3 a 7 px, y con 23.4 px/m eso son
+    # de 0.13 a 0.30 m de ancho, cuando una pelota de tenis real mide
+    # 0.067 m. A tamano real aqui quedaria en 2 px y no se veria.
     b = p.ball.ball
-    sx, sy, e = cam.proyectar_y(b.x, b.z, b.y)
-    esc = max(1, int(round(e * 2.0)))
+    sx, sy, _e = cam.proyectar_y(b.x, b.z, b.y)
+    esc = max(2, int(round(2 * BALL_R * 3.0 * cam.px_m_vertical(b.z))))
     screen.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
 
     hud.dibujar(screen, p, fuente)

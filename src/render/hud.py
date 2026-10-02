@@ -59,13 +59,17 @@ class HUD:
                 screen.blit(s, (W // 2 - w // 2, 88))
 
         # estado del saque: 4 pasos del manual
+        # Va en UNA sola linea, con la info de debug y la del ultimo golpe,
+        # porque antes se solapaban las tres en el borde inferior y se
+        # leian encimadas.
+        base = H - 20
         if p.estado == Estado_ESPERA:
             s = f.render('SAQUE: ESPACIO para lanzar', True, (200, 220, 160))
-            screen.blit(s, (W // 2 - s.get_width() // 2, H - 30))
+            screen.blit(s, (W // 2 - s.get_width() // 2, base - 18))
         elif p.estado == Estado_TOSS:
             s = f.render('en el aire...  J fuerte  K debil  L lob',
                          True, (230, 220, 150))
-            screen.blit(s, (W // 2 - s.get_width() // 2, H - 30))
+            screen.blit(s, (W // 2 - s.get_width() // 2, base - 18))
 
         # info de debug de la simulacion
         b = p.ball.ball
