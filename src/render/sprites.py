@@ -173,20 +173,22 @@ def dibujar_red(screen: Surface, cx: int, y: int, w: int, altura_px: float):
     """
     h = max(4, int(altura_px))
     x0 = cx - w // 2
+    # En el original la red es una banda CLARA gris-azulada con la cinta
+    # blanca arriba, no una malla oscura. Mirado en el fotograma de youtube
+    # tGSa4PwE_7Y: se ve elInterior claro contra el cesped.
     tela = pygame.Surface((max(2, w), h), pygame.SRCALPHA)
-    tela.fill((28, 32, 38, 105))
-    # trama vertical cada 4 px, y horizontal cada 3
-    for i in range(0, w, 4):
-        pygame.draw.line(tela, (198, 204, 214, 150), (i, 0), (i, h), 1)
+    tela.fill((196, 206, 218, 150))
     for j in range(0, h, 3):
-        pygame.draw.line(tela, (198, 204, 214, 110), (0, j), (w, j), 1)
+        pygame.draw.line(tela, (150, 164, 182, 170), (0, j), (w, j), 1)
+    for i in range(0, w, 5):
+        pygame.draw.line(tela, (150, 164, 182, 120), (i, 0), (i, h), 1)
     screen.blit(tela, (x0, y - h))
     # cinta superior, la unica linea blanca continua del original
-    pygame.draw.line(screen, (245, 245, 245), (x0, y - h),
+    pygame.draw.line(screen, (250, 250, 250), (x0, y - h),
                      (x0 + w, y - h), 2)
     # postes
     for s in (-1, 1):
-        pygame.draw.rect(screen, (226, 228, 234),
+        pygame.draw.rect(screen, (232, 236, 244),
                          (cx + s * w // 2 - 3, y - h - 7, 6, h + 7))
 
 

@@ -106,9 +106,17 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
     # La escala del sprite sale del EJE VERTICAL, que es el que codifica la
     # altura: usar la escala horizontal (3.8 veces mayor en el centro de la
     # pista) hacia que los jugadores fuesen desproporcionados de lejos.
+    # La altura dibujada NO es 1.80 m. Mirando un fotograma del juego
+    # original (youtube tGSa4PwE_7Y, "Super Nintendo - Smash Tennis (c) 1993
+    # Namco") el jugador de abajo ocupa en torno al 15% de la altura de la
+    # pantalla; con la escala vertical calibrada (11.5 px/m a 8 m de la red,
+    # sobre 224 px de alto) eso son unos 34 px, o sea 2.9 m. Igual que la
+    # pelota, que se dibuja unas 3 veces su tamano real, los personajes se
+    # agrandan para que se vean. Se usa 2.4 m: algo menos que la medida,
+    # porque en la copia de video la relacion de aspecto viene algo estirada.
     for j in sorted(p.jugadores, key=lambda j: j.z):
         sx, sy, _e = cam.proyectar(j.x, j.z)
-        alto = 1.80 * cam.px_m_vertical(j.z)          # 1.80 m de alto
+        alto = 2.40 * cam.px_m_vertical(j.z)
         # sprite_jugador mide 20*escala px de alto
         esc = max(1, int(round(alto / 20.0)))
         sp = sprites.sprite_jugador(j.ch, esc)

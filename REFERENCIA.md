@@ -107,103 +107,158 @@ El eje real es `SEX / ARM / HEAD` + agarre `FORE-BACK` + `LARGE-SMALL`.
 
 ## LIMITACIONES CONOCIDAS
 
-1. **La fisica usa valores estimados, no medidos del ROM.** Ver "FISICA:
-   HASTA DONDE SE LLEGO" mas abajo. Los coeficientes de drag, Magnus y
-   restitucion son razonados, no extraidos.
-2. **Assets generados por codigo.** No se usan sprites del original. Los
-   jugadores son bloques de color, no las siluetas del original.
-3. **Las lineas interiores de la pista se dibujan en "V".** Cosmetico: el
-   trazado de las lineas de saque en perspectiva no es correcto, aunque la
-   pista, la red, la proyeccion y el net si lo son.
-4. **No implementado**: Tournament/Grand Slam, password, Ball Marker, buceo,
-   retratos de personaje, sonido.
-5. **Sin entrada de teclado desde fuera.** El teclado sintetico (SendInput)
-   no llega a pygame ni a los menus de Avalonia de Mesen2. Para jugar hay que
-   usar el teclado de verdad; para ver una demostracion, `run.py --autoplay`.
+1. **La fisica no son los coeficientes del ROM.** Lo que se ha clonado es
+   el COMPORTAMIENTO medido, no la rutina de integracion. La diferencia
+   importa: los numeros salen de ajustar la camara del emulador y medir la
+   pelota en m/s reales, no de desensamblar el codigo. Ver "FISICA MEDIDA"
+   mas abajo y `../romtools/camara_orig.py`.
+2. **Assets generados por codigo.** Los jugadores son siluetas de rectangulos,
+   no los sprites del original.
+3. **El HUD tiene una linea de depuracion** con la posicion y la velocidad de
+   la pelota. Se puede quitar borrando el bloque final de `src/render/hud.py`.
+4. **El menu no se puede usar desde fuera.** La entrada sintetica de
+   Windows no llega a la ventana de pygame. Para jugar, teclado de verdad;
+   para mirar, `run.py --autoplay`.
+5. **No implementado**: Tournament/Grand Slam, password, Ball Marker, buceo,
+   retratos de personaje, sonido, y el resto de los 9 escenarios con sus
+   gag (solo tienen los colores de pista).
 
-### Mediciones actuales (CPU contra CPU, 8 partidos)
+### Estado actual (medido, no estimado)
 
-| Metrica | Antes | Ahora |
+Instrumentos: `diag_golpes.py`, `diag_vel.py`, `diag_puntos.py`,
+`diag_tabla.py`, `diag_uno.py`. Todos sin render.
+
+| | Clon | Original |
 |---|---|---|
-| Golpes por punto (mediana) | 1 | **8** |
-| Golpes por punto (media) | 1,2 | **9,0** |
-| Golpes por punto (p90 / max) | 49 / 103 | **15 / 27** |
-| Llamadas del arbitro | 0 | **169 en 8 partidos** |
-| Puntos con falta del arbitro | 0% | **10%** |
-| Marcadores | siempre 0-N | **1-3, 1-2, 3-4, 2-3** |
+| lateral \|vx\| mediana | 2.98 m/s | **3.04 m/s** |
+| profundidad \|vz\| mediana | 23.12 m/s | **25.59 m/s** |
+| TOTAL \|v\| mediana | 23.23 m/s | **25.77 m/s** |
+| TOTAL \|v\| p90 | 34.45 m/s | **32.99 m/s** |
+| reparto lateral | 9% | **11%** |
+| golpes por punto (mediana) | 3 | 8 |
+| velocidad real / tabla | 1.00 | - |
+| golpes que pasan la red y caen en pista | 24/24 | - |
 
-Para volver a medir en vez de suponer hay instrumentos sin render en la raiz:
-`diag_ia.py` (golpes por punto y causas), `diag_rebotes.py` (donde caen las
-pelotas y que responde el arbitro), `diag_estado.py` (maquina de estados) y
-`diag_rally.py` / `diag_fallo.py` / `diag_momento.py` / `diag_escapa.py`
-(rastreo frame a frame).
+Lo que sigue alejandose del original, con honestidad:
 
----
-
-## FISICA: HASTA DONDE SE LLEGO
-
-**El bloqueo real es del emulador, no del ROM.** Con Mesen2 + Lua (que si
-funciona, a diferencia del depurador de bsnes-plus) se averiguo lo siguiente:
-
-- El estado por frame del juego son **solo 802 bytes**, todos en el banco 0
-  de WRAM; los bancos 1-31 estan vacios. Volcando los 128 KB cada 2 frames
-  durante 1000 frames de partido en vivo:
-  `bancos con actividad: 1 de 32; banco 0 -> 802 dirs, 209,8 cambios/frame`.
-- Mapa de esas 802: rampa de camara en `$0200-$02C3` (el paso crece
-  linealmente con la direccion), tabla de seno en `$0280+`, 28 registros de
-  4 bytes `[X][Y][?][estado]` en `$0540/$0580/$0640/$0680` (7 por grupo),
-  cuatro registros de $100 bytes en `$1000-$13FF` (capa de tilemap) y rampas
-  de animacion en `$1420-$143E`.
-- **La pelota NO es un sprite**, es un tile de fondo: rastreando el OAM
-  (128 sprites, seguimiento por vecino mas cercano, 701 frames) ninguna pista
-  cruza la pista.
-- **La Y de pantalla mezcla altura y profundidad** por la proyeccion: tiene 7
-  cambios de sentido en 90 frames y ninguna de las 802 direcciones los
-  reproduce, asi que no se puede emparejar un eje de mundo con uno de
-  pantalla.
-- Deteccion en imagen: la pelota es un punto de 1-3 px. Medido en pantalla se
-  mueve **de 2 a 15 px/frame** segun el golpe. Con una resolucion de 1-3 px
-  la cuantizacion (+-0,5 px) da para ajustar la *sensacion*, no para extraer
-  constantes exactas.
-
-**Por que no se localizo la variable:** los callbacks de escritura de Mesen2
-estan rotos para SNES (con el rango de WRAM completo solo capturan 256
-direcciones, todas en `$00-$FF`), y `emu.step()` no hace nada porque el
-componente `Debugger` solo existe si se abre su ventana, con menus de
-Avalonia que no responden a entrada sintetica. El camino que queda, con
-`emu.write()` (que si funciona), es **busqueda binaria por perturbacion**:
-sostener la mitad de las 802 direcciones cada frame y ver si la pelota se
-congela.
-
-**Dos creencias que resultaron falsas:**
-
-- `$018DB5` **no** es una tabla de coeficientes de golpes: son 24
-  *etiquetas de tecnica en texto* (`"S E N S Y U "`, `"FORE-A "`, ...).
-- `$1D90-$1D9E` **no** es la pelota: son las 4 posiciones de los jugadores.
-  Medidos 800 frames de partido: siempre 0.
-
-Los nombres de `$018DB5` si son correctos, y `shots.py` los usa.
+- **Los rallies son mas cortos**: 3 golpes de mediana contra los ~8 del
+  original. La IA sigue jugando mas cerca de la red de lo que deberia: el
+  punto de fondo de `intercepcion()` se devuelve, pero cuando el receptor no
+  llega se queda con el punto de emergencia, que esta junto a la red.
+- **La velocidad en vuelo tiene mediana 14.8 m/s** contra 25.8. La
+  velocidad EN EL GOLPE es la correcta (23.2); lo que baja la mediana es el
+  tiempo que la pelota pasa rebotando y rodando despues, que en el original
+  es mucho menos.
+- **La cola alta**: el original tiene una ventana de 642 por encima de
+  44 m/s (la mas rapida, 68 m/s). El clon llega a 35. No se sabe si esas
+  dos ventanas son saques reales o frames mal seguidos.
 
 ---
 
-## CÓMO RETOMAR LA OPCIÓN 1
+## FISICA MEDIDA, NO INVENTADA
 
-Herramientas en `../romtools/`:
+### 1. La camara del original, calibrada por sus lineas de pista
+
+Las lineas de la pista son blanco puro. Midiendo las verticales en 41 frames
+de partido (`../romtools/lineas.py`) salen rectas con pendiente 0.100 px por
+fila, y el centro es una vertical perfecta en todo el recorrido (no hay
+punto de fuga horizontal). Las tres referencias:
+
+| referencia | fila |
+|---|---|
+| linea de fondo lejana | y=50 (blanco de x=3 a x=252) |
+| **red** | y=105 (blanco de ANCHO COMPLETO, 256 px) |
+| linea de fondo cercana | y=209 (blanco de x=0 a x=255) |
+
+Ajustando `y(z) = y_horizonte + C/(u_red - z)`:
+
+    y_horizonte = -128.4 px     C = 9000 px*m     camara a 38.56 m de la red
+
+Comprobado en cuatro puntos de control; el lateral izquierdo predicho cae a
+2 px del medido.
+
+La escala horizontal **no** sigue esa perspectiva:
+
+    px_por_m(z) = 25.20 + 0.1537*z
+
+14% mas al lado cercano, frente al 72% de la perspectiva real. El juego
+comprime el eje horizontal a proposito, y por eso la pista se ve aplastada:
+**3.8 veces mas pixeles por metro en horizontal que en vertical**.
+
+`src/render/camera.py` reproduce esa proyeccion a cualquier ventana.
+
+### 2. La pelota es un blob AMARILLO
+
+Esto es lo que desbloqueo la medicion. Los tres rastreadores anteriores
+buscaban negro puro y se quedaban pegados a las raquetas y las sombras:
+94% de los frames con mas de una deteccion, pistas con velocidad 0.
+
+    (189,173,0)   color base, area 11-14, presente en casi todos los frames
+    (255,239,66)  variante clara
+    (239,222,49)  variante clara
+
+Criterio: B<70, G>150, R>150. Explica los tonos de piel (206,140,82) y
+cabello (181,115,41), que tienen G por debajo de 150.
+
+### 3. Hay que ajustar rectas, no diferenciar frame a frame
+
+En el eje vertical son 3.5 a 12.6 px/m, o sea que **1 px de error son de 4.7
+a 17 m/s**. Las diferencias frame a frame son ruido. Con una regresion lineal
+sobre ventanas deslizantes de 11 frames y R2 > 0.97 salen velocidades de
+verdad (642 ventanas en 1801 capturas).
+
+### 4. Lo medido del original
+
+    lateral |vx|    mediana   3.04 m/s   p90   4.48   max   7.25
+    profundidad |vz| mediana  25.59 m/s   p90  32.72   max  68.38
+    TOTAL |v|       mediana  25.77 m/s   p10  17.82   p90  32.99
+    reparto: 11% lateral, 89% profundidad
+
+### 5. Que implica para la tabla de golpes
+
+El alcance de un proyectil es `v^2*sin(2t)/g`. A 26 m/s solo cabe en una
+pista de 23.77 m con unos 4 grados; un smash contactado a 2.3 m de altura
+tiene que pegarse **hacia abajo** unos 8 grados o se va 18 m. Las
+elevaciones de `src/sim/shots.py` no son un capricho: son la minima que hace
+que cada golpe entre. `diag_tabla.py` simula los 24 golpes en los tres
+extremos del rango de fuerza del personaje y exige que los 24 crucen la red
+y caigan en pista.
+
+Tambien de ahi salen dos decisiones que parecen arbitrarias y no lo son:
+
+- El saque sale **detras de la linea de fondo** (`court.service_center`), no
+  desde la linea de servicio. Con el servidor en la linea de servicio un
+  saque de 34 m/s se va 13 m mas alla de la linea de fondo.
+- El saque se contacta a **2.85 m**, en el cenit. A 1.4 m la pelota cae
+  antes de la red: rebote en z=0.11 sin cruzar nunca.
+
+---
+
+## HERRAMIENTAS
+
+En `../romtools/`:
 
 | Archivo | Qué hace |
 |---|---|
-| `snes.py` | Lector LoROM + cabecera, con test de ida y vuelta |
-| `disasm.py` | **Desensamblador 65816 validado** (256/256 opcodes, 0 indecodificables) |
-| `find.py`, `why.py` | Localización de rutinas por barrido + filtro de relleno |
-| `carga.py` | Rutinas de carga de la pelota (`$02F4xx`-`$02F8xx`) |
-| `bsctl.py` | Control remoto de bsnes-plus por SendInput + capturas |
+| `camara_orig.py` | **Calibracion de la camara del original. Lo mas importante.** |
+| `pelota8.py` | Medida de la pelota con regresiones de 11 frames |
+| `pelota5/6/7.py` | Evoluucion: los 3 primeros fallaron al buscar negro |
+| `lineas.py` | Geometria de la pista (verticales, fondo, red) |
+| `calib.py`, `sondas.py`, `red.py` | Sondas de color sobre las capturas |
+| `raros.py` | **El pixel raro dentro de la pista: como se encontro la pelota** |
+| `colorpelota.py` | Histograma de color y que color forma blobs moviles |
+| `winprint.ps1` | Capturar una ventana aunque este tapada |
+| `disasm.py`, `rutina.py`, `refs2.py`, `wram2.py` | Analisis del ROM |
+| `bancos.py`, `estruct.py`, `objetos.py` | Analisis del volcado de WRAM |
 
-**Hallazgo de última hora**: `$FA90` NO es un dispatcher de tabla. Son 7
-instrucciones que escriben `$1F` en `$0300+Y` — un buffer de flags. Los
-índices `$0054`…`$0094` son offsets en ese array, no entradas de tabla.
-**Los valores de la pelota no están en el ROM como constantes legibles**:
-los calcula la simulación cada frame. Por eso la opción 1 necesita o el
-depurador del emulador (roto en este build) o desensamblar la rutina de
-integración.
+En la raiz de este proyecto:
 
-`romtools/HALLAZGOS.md` tiene el volcado completo.
+| Archivo | Qué hace |
+|---|---|
+| `diag_golpes.py` | Velocidad y direccion en el instante de CADA golpe |
+| `diag_tabla.py` | Los 24 golpes: paso por la red y punto de caida |
+| `diag_vel.py` | Velocidades en vuelo, misma regresion que el original |
+| `diag_puntos.py` | Resumen por punto: golpes, motivo de fin, donde se golpea |
+| `diag_uno.py` | Traza frame a frame de un punto |
+| `diag_ia.py`, `diag_rebotes.py`, `diag_estado.py` | Diagnosticos anteriores |
+| `empaquetar.py` | Construye el ejecutable |
