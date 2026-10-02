@@ -1,0 +1,197 @@
+"""
+main.py - Bucle principal de v0.0.1.
+
+Controles:
+  WASD / flechas  mover (WASD jugador 1; flechas jugador 2)
+  J / L / K       golpe fuerte / debil / lob   (jugador 1)
+  ESPACIO         lanzar la pelota al aire
+  F1              pausa
+  ESC             salir
+
+El jugador 1 es humano; el resto lo lleva la IA.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import sys
+import random
+
+import pygame
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from src.sim import court, shots, characters, referee, match
+from src.sim.match import Partido, Estado
+from src.render import sprites
+from src.render.camera import Camera
+from src.render.hud import HUD
+
+W, H = 800, 600
+FPS = 60
+VER = '0.0.1'
+
+
+def fondo_pantalla(cd, alto):
+    surf = pygame.Surface((W, H))
+    surf.fill(cd)
+    pygame.draw.rect(surf, (232, 226, 200), (0, 0, W, alto))
+    pygame.draw.rect(surf, (168, 196, 208), (0, alto, W, H - alto))
+    return surf
+
+
+def nueva_partida(n_hum=1, dobles=False, court_key='hard'):
+    return Partido(n_humanos=n_hum, dobles=dobles, court_key=court_key,
+                   chars=[0, 8, 1, 9], semilla=random.randrange(9999))
+
+
+def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
+                   fuente):
+    surf = p.surface.bounce_vis
+    fondo = fondo_pantalla(p.court_def['backdrop'] and surf or (0, 0, 0), 0)
+
+    teclas = pygame.key.get_pressed()
+
+    # --- entrada del jugador 1
+    p1 = p.get(0)
+    if p1.humano and p1.caido <= 0:
+        dx = (teclas[pygame.K_RIGHT] or teclas[pygame.K_d]) - \
+             (teclas[pygame.K_LEFT] or teclas[pygame.K_a])
+        dz = (teclas[pygame.K_DOWN] or teclas[pygame.K_s]) - \
+             (teclas[pygame.K_UP] or teclas[pygame.K_w])
+        if dx or dz:
+            p1.mover(dx, dz, p)
+            p1.vel = 6.2 * p1.ch.speed
+        b = p.ball.ball
+        p1.dir_actual = math.atan2(b.x - p1.x, b.z - p1.z)
+
+    dt = 1 / FPS
+    p.update(dt)
+
+    # --- pintar
+    screen.fill((46, 118, 40))
+    cam.calc()
+    cx, cy = cam.cx, cam.y_near
+    x0, y0, w, h = cam.rect
+    sprites.dibujar_pista(screen, cam.rect, p.court_def['key'],
+                          p.surface.name, p.ball.ball, True)
+    # sombra de la pelota
+    sx, sy, _ = cam.proyectar(p.ball.ball.x, p.ball.ball.z)
+    sh = pygame.Surface((16, 5), pygame.SRCALPHA)
+    pygame.draw.ellipse(sh, (0, 0, 0, 90), pygame.Rect(0, 0, 16, 5))
+    screen.blit(sh, (sx - 8, sy - 2))
+    # red
+    yr = cam.y_red()
+    wr = int(cam.w_near * 0.52)
+    sprites.dibujar_red(screen, cx, yr, wr)
+
+    # jugadores ordenados por profundidad (los de lejos primero)
+    for j in sorted(p.jugadores, key=lambda j: j.z):
+        sx, sy, e = cam.proyectar(j.x, j.z)
+        esc = max(1, int(round(e * 3.0)))
+        sp = sprites.sprite_jugador(j.ch, esc)
+        screen.blit(sp, (sx - sp.get_width() // 2, sy - sp.get_height() + 2))
+        if j.swing_t > 0:
+            fase = 1.0 - (j.swing_t / 0.30)
+            rq = sprites.sprite_raqueta(fase)
+            screen.blit(rq, (sx + esc * 3, sy - sp.get_height() + 4))
+
+    # pelota
+    b = p.ball.ball
+    sx, sy, e = cam.proyectar_y(b.x, b.z, b.y)
+    esc = max(1, int(round(e * 2.0)))
+    screen.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
+
+    hud.dibujar(screen, p, fuente)
+    pygame.display.flip()
+
+
+def menu(screen, clock, fuente, font_grande):
+    sel = 0
+    court_keys = [c['key'] for c in court.COURTS]
+    while True:
+        for e in pygame.event.get():
+            if e.type == pygame.QUIT:
+                return None
+            if e.type == pygame.KEYDOWN:
+                if e.key in (pygame.K_ESCAPE, pygame.K_q):
+                    return None
+                if e.key in (pygame.K_UP, pygame.K_w):
+                    sel = (sel - 1) % 3
+                if e.key in (pygame.K_DOWN, pygame.K_s):
+                    sel = (sel + 1) % 3
+                if e.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
+                    n_hum = [1, 2, 4][sel]
+                    return dict(n_humanos=n_hum, dobles=(n_hum == 4),
+                                court_key=court_keys[0])
+        screen.fill((18, 40, 28))
+        t = font_grande.render('SMASH TENNIS', True, (250, 240, 200))
+        screen.blit(t, (W // 2 - t.get_width() // 2, 60))
+        v = fuente.render(f'version {VER}  -  clon en Pygame', True, (170, 200, 170))
+        screen.blit(v, (W // 2 - v.get_width() // 2, 110))
+
+        ops = ['1 jugador  (vs CPU)', '2 jugadores', '4 jugadores  (dobles)']
+        for i, o in enumerate(ops):
+            c = (255, 230, 120) if i == sel else (150, 170, 150)
+            s = fuente.render(('> ' if i == sel else '  ') + o, True, c)
+            screen.blit(s, (W // 2 - s.get_width() // 2, 220 + i * 40))
+
+        s = fuente.render('ENTER para empezar   ESC para salir', True, (130, 150, 130))
+        screen.blit(s, (W // 2 - s.get_width() // 2, 420))
+        s = fuente.render('W/S mover    ESPACIO golpear    F1 pausa', True, (110, 130, 110))
+        screen.blit(s, (W // 2 - s.get_width() // 2, 450))
+        pygame.display.flip()
+        clock.tick(30)
+
+
+def main():
+    pygame.init()
+    pygame.display.set_caption(f'Smash Tennis clone {VER}')
+    screen = pygame.display.set_mode((W, H))
+    clock = pygame.time.Clock()
+    fuente = pygame.font.SysFont('consolas', 17)
+    font_grande = pygame.font.SysFont('consolas', 46, bold=True)
+    hud = HUD(fuente)
+
+    cfg = menu(screen, clock, fuente, font_grande)
+    if cfg is None:
+        return
+
+    p = nueva_partida(**cfg)
+    cam = Camera(W, H)
+    pausa = False
+
+    while True:
+        for e in pygame.event.get():
+            if e.type == pygame.QUIT:
+                pygame.quit()
+                return
+            if e.type == pygame.KEYDOWN:
+                if e.key == pygame.K_ESCAPE:
+                    pygame.quit()
+                    return
+                if e.key == pygame.K_F1:
+                    pausa = not pausa
+                if e.key == pygame.K_j:
+                    p.get(0).intentar_golpe(p, 'A')
+                if e.key == pygame.K_k:
+                    p.get(0).intentar_golpe(p, 'B')
+                if e.key == pygame.K_l:
+                    p.get(0).intentar_golpe(p, 'X')
+                if e.key == pygame.K_SPACE:
+                    pj = p.get(0)
+                    if p.estado == Estado.ESPERA_SAQUE and p.serve_index == 0:
+                        p.lanzar_toss(pj)
+
+        if not pausa:
+            jugar_pantalla(screen, clock, p, cam, hud, fuente)
+        else:
+            s = font_grande.render('PAUSA', True, (250, 240, 200))
+            screen.blit(s, (W // 2 - s.get_width() // 2, H // 2 - 30))
+            pygame.display.flip()
+        clock.tick(FPS)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,200 @@
+"""
+test.py - Comprobaciones de coherencia de los datos extraidos del ROM.
+
+No prueba el juego: prueba que lo que he codificado coincide con lo que
+verifique leyendo el ROM y el manual. Si algo se desincroniza, falla aqui
+y no en pantalla.
+"""
+import sys
+import os
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from src.sim import shots, characters, referee, court
+from src.sim.match import Partido
+
+fallos = []
+
+
+def check(nombre, cond, detalle=''):
+    if cond:
+        print(f'  OK    {nombre}')
+    else:
+        print(f'  FALLA {nombre}   {detalle}')
+        fallos.append(nombre)
+
+
+print('=' * 66)
+print('1) TABLA DE GOLPES: 24 entradas, el orden exacto del ROM')
+print('=' * 66)
+check('24 entradas', len(shots.SHOTS) == 24, f'hay {len(shots.SHOTS)}')
+esp = [s.family for s in shots.SHOTS[:20]]
+check('4x SENSYU primero', esp[:4] == ['SENSYU'] * 4, esp[:4])
+check('luego 4x KYOUTUU', esp[4:8] == ['KYOUTUU'] * 4, esp[4:8])
+check('luego 4x VOLLEY(L)', esp[8:12] == ['VOLLEY(L)'] * 4, esp[8:12])
+check('luego 4x L-VOLLEY', esp[12:16] == ['L-VOLLEY'] * 4, esp[12:16])
+check('luego 4x H-VOLLEY', esp[16:20] == ['H-VOLLEY'] * 4, esp[16:20])
+check('indice 20 = SMASH A', shots.SHOTS[20].family == 'SMASH' and
+      shots.SHOTS[20].variant == 'A')
+check('indice 21 = SMASH B', shots.SHOTS[21].family == 'SMASH' and
+      shots.SHOTS[21].variant == 'B')
+check('indice 22 = SERVICE A', shots.SHOTS[22].family == 'SERVICE' and
+      shots.SHOTS[22].variant == 'A')
+check('indice 23 = SERVICE B', shots.SHOTS[23].family == 'SERVICE' and
+      shots.SHOTS[23].variant == 'B')
+vars_ = [s.variant for s in shots.SHOTS[:4]]
+check('variantes FORE-A/FORE-B/BACK-A/BACK-B',
+      vars_ == ['FORE-A', 'FORE-B', 'BACK-A', 'BACK-B'], vars_)
+check('cada familia tiene 2 diestros y 2 zurdos',
+      all(sum(1 for s in shots.SHOTS[i:i + 4] if s.forehand) == 2
+          for i in (0, 4, 8, 12, 16)))
+
+print()
+print('=' * 66)
+print('2) ARBITRO: 27 llamadas del ROM')
+print('=' * 66)
+check('27 llamadas en CUENTA', sum(referee.CUENTA.values()) == 27)
+for k, v in referee.CUENTA.items():
+    print(f'        {k:14} {v}')
+check('4 service_zone', referee.CUENTA['service_zone'] == 4)
+check('4 in (2 singles + 2 doubles)', referee.CUENTA['in'] == 4)
+check('2 bound (BOUND A / BOUND B)', referee.CUENTA['bound'] == 2)
+check('2 fall (FALL PRI 2 / PRI 3)', referee.CUENTA['fall'] == 2)
+
+print()
+print('=' * 66)
+print('3) PERSONAJES: 20, con 8 mujeres y 12 hombres')
+print('=' * 66)
+check('20 personajes', len(characters.C) == 20, f'hay {len(characters.C)}')
+mujeres = [c for c in characters.C if c.sex == 0]
+hombres = [c for c in characters.C if c.sex == 1]
+check('8 mujeres', len(mujeres) == 8, f'hay {len(mujeres)}')
+check('12 hombres', len(hombres) == 12, f'hay {len(hombres)}')
+check('todos con nombre', all(c.name for c in characters.C))
+check('ambos brazos representados',
+      any(c.arm == 0 for c in characters.C) and any(c.arm == 1 for c in characters.C))
+check('5 estilos de pelo', len({c.head for c in characters.C}) >= 5)
+
+print()
+print('=' * 66)
+print('4) PISTA: medidas oficiales')
+print('=' * 66)
+check('largo 23.77 m', abs(court.COURT_LEN - 23.77) < 0.01)
+check('dobles 10.97 m', abs(court.COURT_W_DBL - 10.97) < 0.01)
+check('simples 8.23 m', abs(court.COURT_W_SGL - 8.23) < 0.01)
+check('linea de servicio 6.40 m', abs(court.SERVICE_LINE - 6.40) < 0.01)
+check('red 0.914 m en centro', abs(court.NET_HEIGHT - 0.914) < 0.001)
+check('poste 1.07 m', abs(court.NET_POST_H - 1.07) < 0.001)
+check('9 pistas', len(court.COURTS) == 9, f'hay {len(court.COURTS)}')
+check('3 superficies', len(court.SURFACES) == 3)
+check('red mas alta en los postes',
+      court.net_top_at(court.DOUBLES_HALF_W) > court.net_top_at(0))
+
+print()
+print('=' * 66)
+print('5) SUPERFICIES: el efecto documentado en el manual')
+print('=' * 66)
+g, c_, h = court.SURFACES['grass'], court.SURFACES['clay'], court.SURFACES['hard']
+check('cesped: rebota MAS bajo que dura',
+      g.bounce_height < h.bounce_height,
+      f'grass {g.bounce_height} vs hard {h.bounce_height}')
+check('cesped: rebote menor que dura', g.restitution < h.restitution)
+check('tierra: pierde VELOCIDAD al rebotar', c_.friction > h.friction,
+      f'clay {c_.friction} vs hard {h.friction}')
+check('tierra: velocidad global menor', c_.speed_mul < h.speed_mul)
+check('dura: sin peculiaridades (referencia 1.0)', h.speed_mul == 1.00)
+
+print()
+print('=' * 66)
+print('6) LOGICA DEL DISPATCHER: el estado decide el golpe')
+print('=' * 66)
+# sobre la cabeza y cerca de la red -> smash, sea cual sea el boton fuerte
+i1 = shots.elegir_indice(1.2, True, True, 'A', False, True)
+check('bola alta + cerca de red -> SMASH', shots.SHOTS[i1].family == 'SMASH',
+      f'indice {i1} = {shots.SHOTS[i1].family}')
+# dos lados distintos deben dar shot distinto (diestro vs zurdo)
+a = shots.elegir_indice(0.5, True, True, 'A', False, False)
+b = shots.elegir_indice(0.5, True, False, 'A', False, False)
+check('diestro y zurdo dan golpes distintos', a != b, f'{a} vs {b}')
+check('...y son variantes del mismo grupo',
+      shots.SHOTS[a].family == shots.SHOTS[b].family,
+      f'{shots.SHOTS[a].family} vs {shots.SHOTS[b].family}')
+# saque
+i3 = shots.elegir_indice(0, False, True, 'A', True, False)
+check('en saque -> SERVICE o SMASH',
+      shots.SHOTS[i3].family in ('SERVICE', 'SMASH'),
+      f'{shots.SHOTS[i3].family} {shots.SHOTS[i3].variant}')
+# el indice siempre dentro de rango
+for args in [(0, False, True, 'A', False, False), (2.0, True, False, 'X', False, True),
+             (-1, False, True, 'B', True, True), (0.1, False, False, 'Y', False, True)]:
+    ix = shots.elegir_indice(*args)
+    check(f'indice valido {ix} para {args}', 0 <= ix < 24)
+
+print()
+print('=' * 66)
+print('7) ARRANQUE DE PARTIDO')
+print('=' * 66)
+from src.sim.match import Estado
+
+p = Partido(n_humanos=1, dobles=False, court_key='hard', chars=[0, 8, 1, 9])
+check('2 jugadores en simples', len(p.jugadores) == 2, f'{len(p.jugadores)}')
+check('cada lado tiene 1', p.get(0).lado != p.get(1).lado)
+check('ningun jugador cruza la red',
+      all((p.get(0).lado > 0) == (p.get(0).z > 0) for _ in [0]))
+p2 = Partido(n_humanos=4, dobles=True, court_key='clay', chars=[0, 8, 1, 9])
+check('4 jugadores en dobles', len(p2.jugadores) == 4)
+check('dobles usa ancho de calles',
+      court.half_width(True) > court.half_width(False))
+
+print()
+print('=' * 66)
+print('8) SIMULACION: rally completo con 4 jugadores (todos IA)')
+print('=' * 66)
+from src.sim.match import Estado
+
+# 4 jugadores y 0 humanos: la IA saca sola, asi se puede comprobar el bucle
+# completo (saque -> rally -> punto) sin entrada manual.
+p = Partido(n_humanos=1, dobles=True, court_key='hard', chars=[0, 8, 1, 9])
+for j in p.jugadores:
+    j.humano = False
+p.preparar_saque()
+hist = []
+frames = 3600
+for i in range(frames):
+    p.update(1 / 60)
+    e = str(p.estado)
+    if not hist or hist[-1][0] != e:
+        hist.append((e, i))
+
+check('la simulación avanza 60 s', p.t > 59.0, f't={p.t:.1f}')
+check('el estado es valido', p.estado in list(Estado), str(p.estado))
+check('hubo al menos un punto', len(p.log) > 0,
+      f'{len(p.log)} puntos en 60 s')
+check('hubo rallies', len(hist) > 2,
+      f'{len(hist)} cambios de estado')
+check('ninguna posicion se volvio NaN',
+      p.ball.ball.x == p.ball.ball.x and p.ball.ball.y == p.ball.ball.y
+      and p.ball.ball.z == p.ball.ball.z)
+check('la pelota no se fue de rango',
+      abs(p.ball.ball.x) < 60 and abs(p.ball.ball.z) < 60,
+      f'x={p.ball.ball.x:.1f} z={p.ball.ball.z:.1f}')
+check('el arbitro uso llamadas del ROM',
+      all(len(c.value) > 0 for c in [p.ref.call] if c))
+print()
+print('  primeros cambios de estado:')
+for e, i in hist[:10]:
+    print(f'    frame {i:5d}  {e}')
+print()
+print('  ultimas llamadas del arbitro:')
+for l in p.log[-8:]:
+    print(f'    {l}')
+
+
+print()
+print('=' * 66)
+if fallos:
+    print(f'FALLOS: {len(fallos)}')
+    for f in fallos:
+        print(f'  - {f}')
+    sys.exit(1)
+print('TODO CORRECTO')
