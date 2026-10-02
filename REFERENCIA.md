@@ -105,20 +105,84 @@ El eje real es `SEX / ARM / HEAD` + agarre `FORE-BACK` + `LARGE-SMALL`.
 
 ---
 
-## LIMITACIONES CONOCIDAS DE v0.0.1
+## LIMITACIONES CONOCIDAS
 
-1. **La física usa valores estimados, no medidos del ROM.** No se pudo
-   localizar la rutina de integración: el juego entra por dispatch
-   indirecto y el CFG estático no llegó. Los coeficientes de drag, Magnus
-   y restitución son razonados a partir del manual.
-2. **Los rallies duran ~4 s con 2-3 golpes.** El original tiene rallies más
-   largos. La IA no cubre bien los rebotes altos.
-3. **El árbitro casi nunca llama nada.** La lógica de `arbitrar()` está
-   implementada pero las condiciones son demasiado estrictas.
-4. **Un lado domina el marcador.** Desequilibrio de la IA, no del juego.
-5. **Assets generados por código.** No se usan sprites del original.
-6. **No implementado**: modos, menús, Tournament/Grand Slam, password,
-   Ball Marker, buceo, personajes con retrato.
+1. **La fisica usa valores estimados, no medidos del ROM.** Ver "FISICA:
+   HASTA DONDE SE LLEGO" mas abajo. Los coeficientes de drag, Magnus y
+   restitucion son razonados, no extraidos.
+2. **Assets generados por codigo.** No se usan sprites del original. Los
+   jugadores son bloques de color, no las siluetas del original.
+3. **Las lineas interiores de la pista se dibujan en "V".** Cosmetico: el
+   trazado de las lineas de saque en perspectiva no es correcto, aunque la
+   pista, la red, la proyeccion y el net si lo son.
+4. **No implementado**: Tournament/Grand Slam, password, Ball Marker, buceo,
+   retratos de personaje, sonido.
+5. **Sin entrada de teclado desde fuera.** El teclado sintetico (SendInput)
+   no llega a pygame ni a los menus de Avalonia de Mesen2. Para jugar hay que
+   usar el teclado de verdad; para ver una demostracion, `run.py --autoplay`.
+
+### Mediciones actuales (CPU contra CPU, 8 partidos)
+
+| Metrica | Antes | Ahora |
+|---|---|---|
+| Golpes por punto (mediana) | 1 | **8** |
+| Golpes por punto (media) | 1,2 | **9,0** |
+| Golpes por punto (p90 / max) | 49 / 103 | **15 / 27** |
+| Llamadas del arbitro | 0 | **169 en 8 partidos** |
+| Puntos con falta del arbitro | 0% | **10%** |
+| Marcadores | siempre 0-N | **1-3, 1-2, 3-4, 2-3** |
+
+Para volver a medir en vez de suponer hay instrumentos sin render en la raiz:
+`diag_ia.py` (golpes por punto y causas), `diag_rebotes.py` (donde caen las
+pelotas y que responde el arbitro), `diag_estado.py` (maquina de estados) y
+`diag_rally.py` / `diag_fallo.py` / `diag_momento.py` / `diag_escapa.py`
+(rastreo frame a frame).
+
+---
+
+## FISICA: HASTA DONDE SE LLEGO
+
+**El bloqueo real es del emulador, no del ROM.** Con Mesen2 + Lua (que si
+funciona, a diferencia del depurador de bsnes-plus) se averiguo lo siguiente:
+
+- El estado por frame del juego son **solo 802 bytes**, todos en el banco 0
+  de WRAM; los bancos 1-31 estan vacios. Volcando los 128 KB cada 2 frames
+  durante 1000 frames de partido en vivo:
+  `bancos con actividad: 1 de 32; banco 0 -> 802 dirs, 209,8 cambios/frame`.
+- Mapa de esas 802: rampa de camara en `$0200-$02C3` (el paso crece
+  linealmente con la direccion), tabla de seno en `$0280+`, 28 registros de
+  4 bytes `[X][Y][?][estado]` en `$0540/$0580/$0640/$0680` (7 por grupo),
+  cuatro registros de $100 bytes en `$1000-$13FF` (capa de tilemap) y rampas
+  de animacion en `$1420-$143E`.
+- **La pelota NO es un sprite**, es un tile de fondo: rastreando el OAM
+  (128 sprites, seguimiento por vecino mas cercano, 701 frames) ninguna pista
+  cruza la pista.
+- **La Y de pantalla mezcla altura y profundidad** por la proyeccion: tiene 7
+  cambios de sentido en 90 frames y ninguna de las 802 direcciones los
+  reproduce, asi que no se puede emparejar un eje de mundo con uno de
+  pantalla.
+- Deteccion en imagen: la pelota es un punto de 1-3 px. Medido en pantalla se
+  mueve **de 2 a 15 px/frame** segun el golpe. Con una resolucion de 1-3 px
+  la cuantizacion (+-0,5 px) da para ajustar la *sensacion*, no para extraer
+  constantes exactas.
+
+**Por que no se localizo la variable:** los callbacks de escritura de Mesen2
+estan rotos para SNES (con el rango de WRAM completo solo capturan 256
+direcciones, todas en `$00-$FF`), y `emu.step()` no hace nada porque el
+componente `Debugger` solo existe si se abre su ventana, con menus de
+Avalonia que no responden a entrada sintetica. El camino que queda, con
+`emu.write()` (que si funciona), es **busqueda binaria por perturbacion**:
+sostener la mitad de las 802 direcciones cada frame y ver si la pelota se
+congela.
+
+**Dos creencias que resultaron falsas:**
+
+- `$018DB5` **no** es una tabla de coeficientes de golpes: son 24
+  *etiquetas de tecnica en texto* (`"S E N S Y U "`, `"FORE-A "`, ...).
+- `$1D90-$1D9E` **no** es la pelota: son las 4 posiciones de los jugadores.
+  Medidos 800 frames de partido: siempre 0.
+
+Los nombres de `$018DB5` si son correctos, y `shots.py` los usa.
 
 ---
 
