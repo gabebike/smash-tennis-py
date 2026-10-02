@@ -94,10 +94,19 @@ def in_service_box(x: float, z: float, doubles: bool, near_side: bool) -> bool:
 
 
 def service_center(near_side: bool, doubles: bool) -> tuple[float, float]:
-    """Centro aproximado desde donde se saca."""
+    """Posicion de saque del servidor: DETRAS de la linea de fondo.
+
+    Antes estaba en la linea de servicio (SERVICE_LINE*0.92 = 5.89 m), que es
+    donde CAE la pelota, no donde golpea el servidor. El tenis manda sacar
+    detras de la linea de fondo, y ademas lo exige la fisica: con el saque
+    medido en el original (~40 m/s) el alcance es 18.8 m, y desde 5.89 m eso
+    cae 13 m mas alla de la linea de fondo, siempre fuera. Desde detras de la
+    linea de fondo cae dentro del cuadro de saque, que esta a 6.40 m de la
+    red.
+    """
     hw = half_width(doubles)
     lado = 1.0 if near_side else -1.0
-    return (hw * 0.5, lado * SERVICE_LINE * 0.92)
+    return (hw * 0.32, lado * (BASELINE_HALF + 0.35))
 
 
 def net_top_at(x: float) -> float:

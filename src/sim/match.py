@@ -119,7 +119,15 @@ class Partido:
         if self.estado == Estado.ESPERA_SAQUE:
             self._tick_espera_saque(dt)
         elif self.estado == Estado.TOSS:
-            if self.ball.ball.y > 1.35 or self.ball.ball.vy < 0:
+            # El lanzamiento no se acaba al pasar por una altura: eso pasaba
+            # con "y > 1.35", y como el servidor esta justo debajo de la
+            # pelota, en cuanto el estado pasaba a RALLY el rally lo golpeaba
+            # a 1.4 m en vez de en el cenit (2.6 m), y a 36 m/s desde ahi la
+            # pelota caia antes de la red: rebote en z=0.11, sin cruzar.
+            # Ahora el saque lo golpea el propio jugador en el cenit y solo
+            # se pasa a RALLY si la pelota ya cae deprisa (un humano no
+            # barro).
+            if self.ball.ball.vy < -1.6:
                 self.estado = Estado.RALLY
         elif self.estado == Estado.PUNTO:
             if self.t > self.punto_t + 2.6:
@@ -160,9 +168,23 @@ class Partido:
         self.estado = Estado.ESPERA_SAQUE
 
     def lanzar_toss(self, jugador: Player):
-        self.ball.ball.y = BALL_R
-        self.ball.ball.vy = 6.4
-        self.ball.ball.vx = self.ball.ball.vz = 0.0
+        # La pelota se lanza POR DEBAJO del servidor, en su campo. Antes solo
+        # se le ponia la altura y se conservaba la posicion: el Ball() nace en
+        # z=-3.0, o sea al otro lado de la red, y como service_center devuelve
+        # ahora el fondo de pista (z=+-12.24) el servidor acababa "golpeando"
+        # una pelota que tenia 15 m mas alla. Con eso el saque salia hacia
+        # atras y el punto se acababa en el primer rebote.
+        b = self.ball.ball
+        b.x = jugador.x
+        b.y = BALL_R
+        b.z = jugador.z
+        b.vx = b.vy = b.vz = 0.0
+        b.vy = 7.48           # apex a 2.85 m, como un saque de verdad
+        b.alive = True
+        b.bounces = 0
+        b.crossed_net = False
+        b.touched_net = False
+        b.net_tap = 0
         jugador.en_saque = False
         jugador.sacando = True
         self.estado = Estado.TOSS
@@ -207,15 +229,102 @@ class Partido:
         n = math.hypot(ux, uz)
         ux, uz = ux / n, uz / n
 
-        sp = sh.speed * jugador.ch.power * self.surface.speed_mul * potencia_extra
-        if b.speed() > 22:
-            sp *= 0.72          # si venia muy rapido, sale mas lento
+        # --- velocidad de salida
+        #
+        # Aqui se perdia casi la mitad de la velocidad: ch.power va de 0.72 a
+        # 0.98 y potencia_extra de 0.70 a 1.00, o sea un factor medio de 0.71
+        # (medido: 0.56 con el recorte por velocidad de entrada). Ademas la
+        # tabla de golpes estaba calibrada en valores que despues se
+        # multiplicaban por eso, asi que un VOLLEY de 17 m/s salia a 9.6.
+        #
+        # La tabla se define con la velocidad REAL en pista (medida en el
+        # original: mediana 25.8 m/s), asi que los modificadores de personaje
+        # y de "sweet spot" se centran en 1.0.
+        #
+        # El rango de fuerza es estrecho a proposito. ch.power va de 0.72 a
+        # 0.98, y mapearlo a +-12% de velocidad hace que los golpes mas
+        # rapidos se salgan de pista: con +-12%, el H-VOLLEY caia entre -11.99
+        # y -12.47 m y la linea de fondo esta en -11.885. Con +-6% entra
+        # siempre. diag_tabla.py prueba los tres extremos.
+        fuerza = 1.0 + 0.45 * (jugador.ch.power - 0.85)
+        sp = sh.speed * fuerza * self.surface.speed_mul * potencia_extra
+        if b.speed() > 34:
+            sp *= 0.82          # si venia muy rapido, sale mas lento
         la = math.radians(sh.launch_deg)
+
+# --- levantar el golpe si el jugador esta cerca de la red.
+        #
+        # La elevacion de la tabla esta calibrada para un contacto a 8.5 m de
+        # la red (ver shots.ORIGEN). Con el mismo angulo, un golpe a 2 m de
+        # la cinta se va contra ella: a 25 m/s y 4.7 grados la pelota llega a
+        # la red 5 cm despues de salir y roza los 0.59 m de alto contra los
+        # 0.914 de la red. Medido: el receptor sacaba a 25 m/s desde z=-2.17 y
+        # la pelota perdiia el 87% de la velocidad contra la red.
+        #
+        # --- el golpe tiene que PODER entrar en pista Y pasar la red.
+        #
+        # El alcance de un proyectil es v^2*sin(2t)/g, asi que la velocidad
+        # maxima depende de cuanto espacio queda por delante: un golpe de
+        # 23 m/s desde 3.1 m de la red sale a 24 m y se va por el fondo (la
+        # pista acaba a 11.885); a 13 m/s entra. Sin este limite el
+        # receptor devolvia el saque siempre fuera y el 100% de los puntos
+        # acababa en 2 golpes a favor del servidor.
+        #
+        # Las dos restricciones estan ACOPLADAS: levantar el golpe para pasar
+        # la red multiplica el alcance (a 19 m/s y 17 grados el alcance son
+        # 23 m, no 8). Por eso se itera en vez de aplicar una y luego la
+        # otra, que es lo que se hacia y no funcionaba.
+        #
+        # El angulo de paso por la red se calcula sobre la VELOCIDAD VERTICAL
+        # de salida, no sobre un angulo: la velocidad vertical final es
+        # sp*sin(la) + b.vy*0.18, y con la pelota cayendo a 5.8 m/s tras el
+        # rebote ese termino se come 1.05 m/s. Calcularlo como un angulo
+        # daba 18.9 grados, quedaban 13.7 efectivos, y la pelota pasaba a
+        # 0.837 m cuando la red ahi esta a 0.917: rozaba siempre.
+        d_red = abs(b.z)
+        vy_in = b.vy
+        if d_red >= court.BASELINE_HALF or sp <= 1.0:
+            d_red = 99.0                      # sin limite que aplicar
+        for _vuelta in range(3):
+            if d_red < 6.5:
+                vh = max(4.0, sp * math.cos(la))
+                # d_real puede ser 0 si la pelota esta justo en el plano de
+                # la red: sin este minimo el tiempo a la red sale 0 y hay
+                # division por cero (la IA golpea ahi).
+                d_t = max(0.35, d_red)
+                t_red = d_t / vh
+                x_red = b.x + ux * d_t
+                # velocidad vertical necesaria para pasar por encima
+                vy_nec = ((court.net_top_at(x_red) + 0.28 - b.y) / t_red
+                          + 0.5 * 9.81 * t_red)
+                vy_fin = vy_nec - vy_in * 0.18
+                if vy_fin > 0:
+                    # tope de 50 grados: sin el, una pelota pegada a la
+                    # cinta a 0.3 m de altura pide 58 grados de elevacion
+                    # y sale un globo que cae en el mismo sitio
+                    la = max(la, math.asin(min(0.77, vy_fin / sp)))
+            if d_red < 99.0:
+                # Espacio DISPONIBLE = hasta la linea de fondo DEL LADO
+                # CONTRARIO, no hasta la del propio. El fallo era
+                # "BASELINE_HALF - d_red": desde 5 m de la red eso da 6.9 m
+                # y cualquier golpe de fondo (13 m de alcance) se
+                # considered fuera, asi que la velocidad se aplastaba a
+                # ~19 m/s y ademas a 10 m/s desde cerca de la red. Con la
+                # suma, desde 5 m hay 16.2 m de pista y el golpe entra sin
+                # recorte: que es lo que se midio en el original (mediana
+                # 25.8 m/s, con la velocidad sin tocar).
+                espacio = court.BASELINE_HALF + max(0.35, d_red) - 0.7
+                v_h = sp * math.cos(la)
+                v_y = sp * math.sin(la) + vy_in * 0.18
+                alcance = v_h * (v_y + math.sqrt(
+                    max(0.0, v_y * v_y + 2 * 9.81 * max(0.05, b.y)))) / 9.81
+                if alcance > espacio > 0.5:
+                    sp *= math.sqrt(espacio / max(0.1, alcance))
 
         b.vx = ux * sp * math.cos(la)
         b.vz = uz * sp * math.cos(la)
         b.vy = sp * math.sin(la) + b.vy * 0.18
-        b.spin = sh.spin * jugador.ch.spin
+        b.spin = sh.spin * (1.0 + 0.45 * (jugador.ch.spin - 0.85))
         b.alive = True
         b.bounces = 0
         b.crossed_net = False
@@ -230,10 +339,28 @@ class Partido:
 
     # ------------------------------------------------------------------
     def _revisar_rebotes(self):
-        for e in self.ball.events:
+        # los eventos se copian y se vacian ANTES de procesarlos: si se
+        # saliera con un return sin vaciar, el frame siguiente volveria a
+        # procesar los mismos y el punto se contaria dos veces
+        ev = self.ball.events
+        self.ball.events = []
+        for e in ev:
             if e.startswith('bounce') or e == 'dead':
                 self._al_rebotar()
-        self.ball.events.clear()
+                return
+            # El golpe fuerte contra la red es una FALTA y el punto acaba.
+            #
+            # Sin anuncio: el ROM no tiene ninguna de sus 27 llamadas para
+            # "net", asi que no se inventa una.
+            #
+            # Antes no se miraba nada de esto y el partido se colgaba: la
+            # pelota rebotaba contra la red, volvia al campo del que golpeo, y
+            # ese mismo jugador la volvia a golpear una y otra vez. Medido:
+            # 512 y 1379 golpes acumulados en dos puntos, marcador 0-200. Es la
+            # razon de que los golpes por punto se hubieran hundido a 1.
+            if e == 'net_hard':
+                self._falla(self.ultimo_jugador)
+                return
 
     def _al_rebotar(self):
         b = self.ball.ball

@@ -148,10 +148,14 @@ class Player:
         d = math.hypot(b.x - self.x, b.z - self.z)
         alcance = ALCANCE_RAQUETA + (ALCANCE_LUNGE - ALCANCE_RAQUETA) * \
             min(1.0, self.vel_actual / 5.0)
-        # sweet spot: cerca del centro de la zona de golpe
+        # sweet spot: cerca del centro de la zona de golpe. El rango es
+        # estrecho (0.94..1.00) porque el valor de la tabla de golpes ES la
+        # velocidad real en pista; antes iba de 0.70 a 1.00 y se perdia el 30%
+        # de la velocidad en el sweet spot, con lo que el mismo golpe salia a
+        # 9.6 m/s cuando la tabla decia 17.
         rel = d / max(alcance, 0.01)
         idx = partido.golpear(self, boton, self.dir_actual,
-                              potencia_extra=0.7 + 0.3 * (1.0 - min(1.0, rel)))
+                              potencia_extra=0.94 + 0.06 * (1.0 - min(1.0, rel)))
         self.swing_t = 0.30
         self.bucle_swing = 0.22
         return idx is not None
@@ -212,27 +216,84 @@ class Player:
                 tx = -b.x * 0.8 if abs(b.x) > 0.1 else 0.0
                 tz = -b.z * 0.92
                 self.dir_actual = math.atan2(tx - b.x, tz - b.z)
-                # golpear cuando la pelota esta en el punto alto
-                if b.y > 1.15 and b.vy > 0 and self.swing_t <= 0:
+                # Golpear el saque en el CENIT, no al subir.
+                # Antes era "b.y > 1.15 and b.vy > 0", o sea en cuanto
+                # pasaba por 1.15 m subiendo: la pelota salia de 1.14 m de
+                # altura y a 36 m/s caia antes de llegar a la red (rebote en
+                # z=0.11, sin cruzar nunca). Desde 2.6 m el alcance son 18.8 m
+                # y cae dentro del cuadro de saque.
+                if (b.y > 2.30 and b.vy < 1.2 and b.vy > -3.0
+                        and self.swing_t <= 0):
                     self.intentar_golpe(partido, 'A')
             else:
                 self.ai_posicionar(dt, partido, b)
             return
 
         # rally
+        #
+        # IMPORTANTE: sin esta guarda la IA seguia jugando con la pelota
+        # muerta. En PUNTO y FIN_PARTIDO no hay saque ni rally, pero el codigo
+        # caia al bloque de abajo, llamaba a golpear() en cuanto podia
+        # alcanzar el bolon que ya no estaba en juego, y golpear() pone
+        # estado = RALLY: el punto se resucitaba 0.58 s despues de terminar
+        # (se ve en diag_puntos: despues de un punto a los 2.6 s_framework el
+        # estado volvia a rally con la pelota en z=1.68, y la secuencia se
+        # repitia). Medido: 634 golpes acumulados "por punto".
+        if st != Estado.RALLY:
+            return
+
         self.ai_posicionar(dt, partido, b)
-        if self.puede_alcanzar(b.x, b.z, b.y):
+        #
+        # Un saque a 36 m/s NO se devuelve de volea: hay que dejar que
+        # rebote. Antes la IA lo hacia, porque el punto de "emergencia" de
+        # intercepcion() cae justo en la red (0.4 m): en cuanto la pelota
+        # cruzaba, el receptor la tenia a 2.5 m y la remataba desde ahi, a
+        # 29 m/s y a 1 m de la cinta. Medido: el punto se acababa en el
+        # primer vaiven, con mediana de 0 golpes por punto.
+        #
+        # La regla: si la pelota aun no ha rebotado, esta junto a la red y
+        # va rapido, no se toca. El jugador solo corre 5 m/s.
+        volley = b.bounces > 0 or abs(b.z) > 2.2 or b.speed() < 24.0
+        # Y no se toca una pelota que esta al otro lado de la red. El jugador
+        # esta a 0.35 m de la cinta y la raqueta llega 1.4-2.2 m, o sea que
+        # sin esta guarda pegaba pelotas situadas en el campo contrario,
+        # justo en el plano de la red, y ahi no hay espacio ni para pasar la
+        # cinta: el golpe salia a 58 grados de elevacion (medido) y la pelota
+        # se quedaba muerta rebotando en la red una y otra vez.
+        en_mi_campo = b.z * self.lado > -0.5
+        # Y no se toca una pelota que se aleja. La raqueta llega 1.4-2.2 m y
+        # el jugador esta a 0.35 m de la cinta, asi que en cuanto la pelota
+        # pasa cerca de la red el alcance la daba por alcanzable y se
+        # golpeaba en carrera hacia el campo contrario, a 8-12 m/s (la
+        # velocidad se limita al espacio que queda, y pegado a la red no hay
+        # espacio). Medido: mediana de 10 m/s en el golpe contra los 25.8 del
+        # original, con la distribucion partida en dos: 8-12 desde la red y
+        # 30-35 de fondo.
+        #
+        # Regla: se golpea lo que VIENE hacia el jugador, o lo que ya ha
+        # rebotado y va despacio. Ojo con el signo: el jugador de lado +1
+        # juega en z>0, asi que "viene hacia el" es b.vz*lado POSITIVO.
+        # Con el signo al reves el receptor no devolvia nunca el saque y solo
+        # se jugaban los saques (medido: 120 puntos de 1 golpe, todos desde
+        # z=12.2, solo familia SERVICE).
+        viene = (b.vz * self.lado) > -0.5 or b.speed() < 8.0
+        if volley and en_mi_campo and viene and \
+                self.puede_alcanzar(b.x, b.z, b.y):
             # elegir boton segun altura y distancia a la red
             cerca = abs(b.z) < 3.2
             alt = b.y
             if b.z * self.lado < 0 and alt > 1.7 and cerca:
                 boton = 'A'
-            elif alt > 1.2:
-                boton = 'A'
             elif alt < 0.45:
                 boton = 'X'
             else:
-                boton = 'A' if self.rng.random() < 0.7 else 'B'
+                # El original reparte casi todo en golpes de fondo: su
+                # distribucion de velocidad es estrecha (p25 22, p75 30 m/s).
+                # Antes el boton suave salia en el 30% de los golpes y el
+                # KYOUTUU en el 37% (medido), lo que hundia la mediana a
+                # 8.7 m/s. Ahora el suave es el 12% y el lob el 8%.
+                r = self.rng.random()
+                boton = 'A' if r < 0.80 else ('B' if r < 0.92 else 'X')
             # apuntar al hueco: al lado contrario
             self.dir_actual = self._apuntar(partido, b)
             self.intentar_golpe(partido, boton)
@@ -245,6 +306,14 @@ class Player:
         que nunca falla produce rallies de 25 golpes de media y un arbitro
         que no llama nunca, que no es tennis. El error crece cuando el
         objetivo esta lejos, que es cuando un humano fallaria.
+
+        Los rangos salen de una medida: en el original el 89% de la velocidad
+        de la pelota es en profundidad y solo el 11% lateral
+        (romtools/pelota8.py), o sea que los golpes salen casi rectos por el
+        centro de la pista, con un angulo mediano de unos 7 grados respecto al
+        eje. Antes el objetivo lateral iba hasta el 72% del ancho y el de
+        profundidad se quedaba en 4.2 m, lo que daba un angulo mediano de 15
+        grados y un 22% de velocidad lateral.
         """
         hw = court.half_width(partido.dobles)
         # alternar lado para no quedarse siempre en la misma diagonal
@@ -252,8 +321,8 @@ class Player:
         if self.rng.random() < 0.35:
             signo = -signo
         # dentro del campo, sin pegarse a la linea
-        objetivo_x = signo * hw * self.rng.uniform(0.35, 0.72)
-        objetivo_z = -(self.rng.uniform(4.2, 9.5) * self.lado)
+        objetivo_x = signo * hw * self.rng.uniform(0.10, 0.55)
+        objetivo_z = -(self.rng.uniform(5.5, 10.5) * self.lado)
 
         dx = objetivo_x - self.x
         dz = objetivo_z - self.z
@@ -261,7 +330,7 @@ class Player:
 
         # dispersion, mayor cuanto mas lejos esta el objetivo
         d = math.hypot(dx, dz)
-        ang += self.rng.gauss(0.0, 0.035 + 0.010 * d)
+        ang += self.rng.gauss(0.0, 0.018 + 0.0045 * d)
         return ang
 
     def ai_posicionar(self, dt: float, partido, b):
@@ -276,6 +345,10 @@ class Player:
         jugador se queda oscilando sin llegar a ninguna parte. Ahora el
         objetivo se recalcula solo cuando cambia la situacion (la pelota
         cruza hacia nuestro lado, rebota, o el objetivo envejece).
+
+        intercepcion() devuelve (x, z, es_fondo). El punto de fondo es donde
+        rebota la pelota; si el jugador no llega a tiempo se juega el punto
+        de emergencia, que es el primer punto golpeable junto a la red.
         """
         hw = court.half_width(partido.dobles)
         cruza_hacia_mi = (b.z + b.vz * 0.25) * self.lado > 0.0
@@ -285,19 +358,38 @@ class Player:
         if viejo is None or not cruza_hacia_mi or edad > 0.35:
             obj = intercepcion(b, self.lado)
             if obj is not None:
-                self._obj = obj
+                px, pz, fondo = obj
+                # si el punto de fondo esta demasiado lejos para llegar
+                # antes que la pelota, se juega el de emergencia
+                if fondo:
+                    dx = px - self.x
+                    dz = pz - self.z
+                    dist = math.hypot(dx, dz)
+                    # el jugador corre a 5.1 m/s
+                    t_llegada = dist / max(4.0, self.vel_actual)
+                    t_pelota = abs(pz - b.z) / max(4.0, abs(b.vz))
+                    # Si no llega al fondo, retrocede el objetivo lo justo
+                    # para no acabar pegado a la red: antes se.recortaba un
+                    # 55% y el receptor terminaba a 2 m de la cinta, desde
+                    # donde la devolucion se va a la red. Se deja el 78% del
+                    # camino y el resto se acepta como punto perdido.
+                    if t_llegada > t_pelota * 0.85:
+                        px, pz = px - dx * 0.22, pz - dz * 0.22
+                self._obj = (px, pz)
                 self._obj_t = partido.t
             elif not cruza_hacia_mi:
-                # la pelota no va a venir a nuestro lado: posicion de espera,
-                # ligeramente abierta hacia donde esta la pelota
+                # la pelota no va a venir a nuestro lado: posicion de espera.
+                # Se queda a 7.2 m de la red, no a 4.6: el saque cae a 9.5 m
+                # y a 34 m/s el vuelo son 0.72 s, o sea 3.7 m de recorrido del
+                # receptor. Desde 4.6 m tenia que cubrir 4.9 m y no llegaba.
                 self._obj = (max(-hw - 0.4, min(hw + 0.4, b.x * 0.45)),
-                             2.2 * self.lado)
+                             7.2 * self.lado)
                 self._obj_t = partido.t
             # si cruza hacia mi pero aun no hay punto valido, se conserva el
             # objetivo anterior: es mejor commitirse que perseguir la pelota
             viejo = getattr(self, '_obj', None)
 
-        px, pz = viejo if viejo else (0.0, 2.2 * self.lado)
+        px, pz = viejo if viejo else (0.0, 7.2 * self.lado)
         px = max(-hw - 0.4, min(hw + 0.4, px))
         if pz * self.lado < 0.35:
             pz = 0.8 * self.lado
@@ -339,17 +431,23 @@ def dt_safe() -> float:
 
 # ----------------------------------------------------------------------
 def intercepcion(b, lado: int, max_t: float = 2.5):
-    """PRIMER punto del vuelo que cae en el lado del jugador y a una altura
-    golpeable. Devuelve (x, z) o None.
+    """Donde va a jugar este jugador. Devuelve (x, z) o None.
 
-    Esto es lo que arregla los rallies de 2-3 golpes. La IA apuntaba al punto
-    de caida en el suelo (demasiado tarde: la pelota ya ha rebotado) y con un
-    sesgo del 18% hacia el centro, asi que llegaba siempre corto. Y como la
-    pelota va a ~19 m/s contra 6,2 m/s del jugador, hay que estar YA colocado
-    cuando llega en vez de correr a por ella.
+    ANTES devolvia el PRIMER punto del vuelo que caia en el lado del jugador
+    a una altura golpeable. Eso sonaba bien pero hacia que la IA jugase
+    TODO pegada a la red: el primer punto valido esta siempre en cuanto la
+    pelota pasa la red, a 0.4 m de ella. Medido: el 95% de los golpes
+    salia con el grupo KYOUTUU (que es el de cerca de la red) y el angulo
+    lateral de salida se iba a 48 grados.
 
-    Replica la fisica real de ball.py (gravedad + drag cuadratico + rebote)
-    para que la prediccion case con la simulacion.
+    Ahora se devuelven DOS candidatos y se elige el profundo:
+      - fondo: donde rebota la pelota en el campo del jugador, que es donde
+        se juega de verdad
+      - emergencia: el primer punto golpeable, para cuando el fondo no da
+        tiempo
+    La simulacion replica la fisica de ball.py (gravedad + drag + rebote).
+
+    Devuelve (x, z, es_fondo) para que el llamante sepa si va a深思 o no.
     """
     from .ball import AIR_RHO, AREA, BALL_R, CD, G, MASS
     kd = 0.5 * AIR_RHO * CD * AREA / MASS
@@ -359,6 +457,16 @@ def intercepcion(b, lado: int, max_t: float = 2.5):
     dt = 1 / 120
     pasos = int(max_t / dt)
 
+    # Los dos candidatos se guardan por separado. Antes el de fondo exigia
+    # "emergencia is None", y como el de emergencia se rellena en cuanto la
+    # pelota pasa la red a una altura golpeable (o sea SIEMPRE, a 0.4 m de la
+    # red), el de fondo nunca se devolvia. Medido: el 90% de los golpes
+    # salen a menos de 5 m de la red (mediana 0.7 m), y como ademas la
+    # velocidad del golpe se limita al espacio disponible, los golpes de
+    # fondo salian a 8-11 m/s en vez de los 25 del original.
+    emergencia = None
+    fondo = None
+    rebote_vz = 0.0
     for _ in range(pasos):
         sp = math.sqrt(vx * vx + vy * vy + vz * vz)
         kk = kd * sp
@@ -370,9 +478,24 @@ def intercepcion(b, lado: int, max_t: float = 2.5):
         z += vz * dt
         if y <= BALL_R:
             y = BALL_R
+            # primer rebote en NUESTRO campo: este es el punto de fondo, que
+            # es donde se juega de verdad
+            if z * lado > 0.5 and fondo is None:
+                fondo = (x, z + 0.55 * lado)
             vy = -vy * 0.78
             vx *= 0.86
             vz *= 0.86
-        if z * lado > 0.30 and 0.04 <= y <= 1.75:
-            return x, z
+            rebote_vz = vz
+        elif emergencia is None and z * lado > 0.30 and 0.04 <= y <= 1.75:
+            emergencia = (x, z)
+
+    # Si el rebote es muy lento ya no hay tiempo de llegar: mejor el punto de
+    # emergencia, que esta junto a la red, que quedarse a medio campo sin
+    # jugar la pelota.
+    if fondo is not None and abs(rebote_vz) > 3.0:
+        return (fondo[0], fondo[1], True)
+    if emergencia is not None:
+        return (emergencia[0], emergencia[1], False)
+    if fondo is not None:
+        return (fondo[0], fondo[1], True)
     return None

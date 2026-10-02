@@ -4,15 +4,15 @@ shots.py - LA TABLA DE GOLPES REAL, extraida del ROM.
 Fuente verificada: bank 01 $018DB5, 24 entradas de 32 bytes (16 glifos de
 2 bytes). Tabla de punteros en $018D85 con paso $20 exacto.
 
-  0-3   SENSYU      FORE-A / FORE-B / BACK-A / BACK-B   (saque)
-  4-7   KYOUTUU     FORE-A / FORE-B / BACK-A / BACK-B   (drop shot)
+  0-3   SENSYU      FORE-A / FORE-B / BACK-A / BACK-B
+  4-7   KYOUTUU     FORE-A / FORE-B / BACK-A / BACK-B
   8-11  VOLLEY (L)  FORE-A / FORE-B / BACK-A / BACK-B
- 12-15  L-VOLLEY    FORE-A / FORE-B / BACK-A / BACK-B
- 16-19  H-VOLLEY    FORE-A / FORE-B / BACK-A / BACK-B
- 20     SMASH A
- 21     SMASH B
- 22     SERVICE A
- 23     SERVICE B
+  12-15  L-VOLLEY    FORE-A / FORE-B / BACK-A / BACK-B
+  16-19  H-VOLLEY    FORE-A / FORE-B / BACK-A / BACK-B
+  20     SMASH A
+  21     SMASH B
+  22     SERVICE A
+  23     SERVICE B
 
 CLAVE DEL DISENO (leida del dispatcher $018D26): el tipo de golpe lo decide
 el ESTADO, no el boton. El dispatcher calcula el indice con mascaras sobre
@@ -26,6 +26,53 @@ respecto a la red y el lado de la raqueta.
 Cada familia tiene 4 variantes: diestro/reverso x dos sub-tipos. Por eso el
 manual dice que "el mismo jugador golpea de forma distinta en diestro o
 reverso" y que "las combinaciones varian segun el jugador".
+
+=======================================================================
+LOS NUMEROS: MEDIDOS, NO INVENTADOS
+=======================================================================
+
+Los coeficientes no se pudieron extraer del ROM (no aparece la rutina de
+integracion y los callbacks de memoria de Mesen2 estan rotos para SNES). Pero
+si se pudo medir el COMPORTAMIENTO, que es lo que hay que imitar:
+
+1) La camara del original se calibro por las lineas de la pista
+   (romtools/camara_orig.py): camara a 38.56 m de la red, horizonte en
+   y=-128.4 px de una pantalla de 256x224, y escala horizontal aparte
+   (25.20 px/m en la red) porque el juego comprime ese eje a proposito.
+
+2) Con esa calibracion, la pelota se mide en m/s de verdad. El hallazgo que
+   desbloquea la deteccion es que la pelota es un blob AMARILLO de ~12 px,
+   no negro: los tres rastreadores anteriores buscaban negro puro y se
+   quedaban pegados a las raquetas (romtools/pelota8.py, 642 ventanas con
+   R2 > 0.97 sobre ventanas deslizantes de 11 frames):
+
+       lateral |vx|    mediana   3.04 m/s   p90   4.48   max   7.25
+       profundidad |vz| mediana  25.59 m/s   p90  32.72   max  68.38
+       TOTAL |v|       mediana  25.77 m/s   p10  17.82   p90  32.99
+       reparto: 11% lateral, 89% profundidad
+
+   El clon antes de estos cambios: lateral mediana 1.99, TOTAL mediana 8.72.
+   Iba TRES VECES mas lento.
+
+3) Que KYOUTUU sea un drop shot fue una lectura mia equivocada: "kyoutsu"
+   significa RAPIDO en japones, y el resultado lo confirma. Con el KYOUTUU
+   como golpe lento salia en el 89% de los golpes (medido con diag_golpes.py)
+   porque el dispatcher lo elegia para toda bola baja, y la mediana de
+   velocidad se hundia a 17.6 m/s. Como grupo de golpe rapido es un golpe
+   de fondo mas, que es lo que el original muestra: una distribucion
+   ESTRECHA centrada en 26 m/s donde casi todo son golpes de fondo.
+
+4) Consecuencia sobre las elevaciones: el alcance de un proyectil es
+   v^2*sin(2t)/g. A 26 m/s solo cabe en una pista de 23.77 m con unos 4
+   grados, y un smash a 40 m/s CONTACTADO A 2.3 M DE ALTURA hay que pegarlo
+   HACIA ABAJO unos 8 grados, porque hacia arriba lo manda 18 m y fuera de
+   pista. Las elevaciones no son un capricho: son la minima que hace que
+   cada golpe entre, y diag_tabla.py lo comprueba simulando los 24.
+
+5) El saque sale DETRAS de la linea de fondo (court.service_center), como
+   manda el tenis. Con el servidor en la linea de servicio un saque de 40 m/s
+   se va 13 m mas alla de la linea de fondo; detras de la linea el alcance
+   son 18.8 m y cae dentro del cuadro de saque, que esta a 6.40 m de la red.
 """
 
 from __future__ import annotations
@@ -47,46 +94,84 @@ class Shot:
                           # SMASH, SERVICE
     variant: str          # FORE-A, FORE-B, BACK-A, BACK-B, A, B
     forehand: bool
-    # parametros de salida (v0.0.1: afinados, no medidos del ROM)
+    # parametros de salida: la velocidad es la real en pista, deducida de las
+    # medidas del original (ver cabecera)
     speed: float          # m/s horizontal
     launch_deg: float     # elevacion inicial
     spin: float           # rad/s inicial (topspin+)
     sweet: float          # 0..1, cuanto esta sobre el centro (1=centro)
 
 
+# Velocidad y elevacion por familia.
+# Las cinco familias de fondo se situan todas entre 21 y 27 m/s, que es lo que
+# produce la distribucion estrecha que se midio (p25 22, p75 30).
+FAMILIAS = {
+    'sensyu':  dict(speed=26.0, launch=4.0, spin=20.0),
+    'kyoutuu': dict(speed=27.0, launch=3.5, spin=32.0),
+    'volley':  dict(speed=24.0, launch=4.5, spin=26.0),
+    'lvolley': dict(speed=21.0, launch=7.0, spin=16.0),
+    'hvolley': dict(speed=26.0, launch=3.5, spin=40.0),
+}
+
+# Punto de contacto real de cada familia: (distancia a la red, altura).
+# El smash se pega a la red y el saque sale detras de la linea de fondo. El
+# saque se contacta a 2.85 m, que es lo que hace falta para que a 34 m/s
+# pase la red (1.22 m) y aun assim caiga dentro del cuadro de saque (17.9 m
+# de alcance): contactado a 2.4 m rozaba la red por debajo con un personaje
+# flojo (0.83 m).
+ORIGEN = {
+    'serve':   (12.20, 2.85),
+    'smash':   (3.00, 2.30),
+    'normal':  (8.50, 1.05),
+}
+
+
+def origen_de(family: str) -> tuple[float, float]:
+    return ORIGEN.get(family, ORIGEN['normal'])
+
+
 # Los 24, en el ORDEN EXACTO de la tabla del ROM.
 def _build():
     out = []
-    fams = [('SENSYU', 'serve'), ('KYOUTUU', 'kyout'),
+    fams = [('SENSYU', 'sensyu'), ('KYOUTUU', 'kyoutuu'),
             ('VOLLEY(L)', 'volley'), ('L-VOLLEY', 'lvolley'),
             ('H-VOLLEY', 'hvolley')]
     # los 4 sub-tipos: (etiqueta, forehand, speed, launch, spin, sweet)
     subs = [
         ('FORE-A', True, 1.00, 1.00, 1.00, 1.00),
-        ('FORE-B', False, 0.92, 1.06, 0.86, 0.92),
-        ('BACK-A', True, 0.96, 1.10, 1.12, 0.96),
-        ('BACK-B', False, 0.88, 1.14, 0.80, 0.88),
+        ('FORE-B', False, 0.94, 1.35, 0.86, 0.92),
+        ('BACK-A', True, 0.97, 1.20, 1.12, 0.96),
+        ('BACK-B', False, 0.90, 1.50, 0.80, 0.88),
     ]
     i = 0
     for fam, key in fams:
+        cfg = FAMILIAS[key]
         for var, fh, sp, la, sn, sw in subs:
-            # velocidad base por familia
-            base = {'serve': 19.0, 'kyout': 9.0, 'volley': 17.0,
-                    'lvolley': 15.0, 'hvolley': 18.5}[key]
+            # Las variantes suben la elevacion multiplicando por 1.2..1.5.
+            # Eso solo tiene sentido si la base es POSITIVA: con base negativa
+            # (saque, smash) multiplicar las tumba mas y las manda contra la
+            # red. En ese caso se invierte el escalado, de forma que FORE-B y
+            # BACK-B son las MAS planas en vez de las mas inclinadas.
+            base = cfg['launch']
+            escala_la = la if base >= 0 else (2.0 - la)
             out.append(Shot(idx=i, family=fam, variant=var, forehand=fh,
-                            speed=base * sp,
-                            launch_deg={'serve': 4.0, 'kyout': -2.0,
-                                        'volley': 9.0, 'lvolley': 7.0,
-                                        'hvolley': 11.0}[key] * la,
-                            spin={'serve': 18.0, 'kyout': -34.0, 'volley': 26.0,
-                                  'lvolley': 16.0, 'hvolley': 40.0}[key] * sn,
+                            speed=cfg['speed'] * sp,
+                            launch_deg=base * escala_la,
+                            spin=cfg['spin'] * sn,
                             sweet=sw))
             i += 1
     # SMASH A, SMASH B, SERVICE A, SERVICE B
-    out.append(Shot(20, 'SMASH', 'A', True, 34.0, -6.0, 10.0, 1.00))
-    out.append(Shot(21, 'SMASH', 'B', False, 30.0, -4.0, 6.0, 0.94))
-    out.append(Shot(22, 'SERVICE', 'A', True, 24.0, 3.0, 12.0, 1.00))
-    out.append(Shot(23, 'SERVICE', 'B', False, 18.0, 2.0, 4.0, 0.96))
+    #
+    # El saque se queda en 34 m/s, no en 40: el receptor corre a 5.1 m/s y
+    # desde la linea de fondo hasta la red son 12.2 m. A 40 m/s el vuelo son
+    # 0.64 s, o sea 3.1 m de recorrido del receptor para 12 m de separacion:
+    # no llegaba y devolvia de volea desde 2 m de la red, donde el golpe se
+    # va a la red y el punto acaba. Con 34 m/s son 0.72 s y el saque cae
+    # dentro del cuadro.
+    out.append(Shot(20, 'SMASH', 'A', True, 38.0, -8.0, 10.0, 1.00))
+    out.append(Shot(21, 'SMASH', 'B', False, 32.0, -6.0, 6.0, 0.94))
+    out.append(Shot(22, 'SERVICE', 'A', True, 34.0, -4.0, 12.0, 1.00))
+    out.append(Shot(23, 'SERVICE', 'B', False, 27.0, -2.0, 4.0, 0.96))
     return tuple(out)
 
 
@@ -112,8 +197,9 @@ def elegir_indice(altura_rel: float, tras_red: bool, diestro: bool,
     en_saque     estamos en la secuencia de saque
     cerca_red    el jugador esta cerca de la red
 
-    Los umbrales concretos salen de afinar con pruebas; la ESTRUCTURA
-    (4 familias x 4, mas SMASH/SERVICE A/B) es la del ROM.
+    La ESTRUCTURA (4 grupos x 4, mas SMASH/SERVICE A/B) es la del ROM; los
+    umbrales concretos salen de afinar con pruebas. Se eligieron despues de
+    ver que con la reparto anterior el KYOUTUU salia en el 89% de los golpes.
     """
     if en_saque:
         # SMASH A / SMASH B / SERVICE A / SERVICE B
@@ -125,23 +211,26 @@ def elegir_indice(altura_rel: float, tras_red: bool, diestro: bool,
         # sobre la cabeza y cerca de la red -> smash
         return 20 if diestro else 21
 
-    if boton == 'X':
-        # el boton de lob solo entra en el grupo "kyout" si estas cerca
-        return 4 if diestro else 5
+    if cerca_red:
+        # grupo KYOUTUU: golpe rapido en la red
+        return 4 + (0 if diestro else 1)
 
-    if boton in ('B',):
-        # golpe suave: kyout (drop) o l-volley segun altura
-        if altura_rel > 0.35:
-            return 4 + (0 if diestro else 1)
+    if boton == 'X':
+        # lob -> H-VOLLEY, que es la familia alta
+        return 16 + (0 if diestro else 1)
+
+    if boton == 'B':
+        # golpe suave -> L-VOLLEY
         return 12 + (2 if diestro else 3)
 
-    # boton A / Y: golpe fuerte
     if altura_rel < -0.30:
-        # bola baja -> volley alto
+        # bola baja -> H-VOLLEY (mas plano, para no ir a la red)
         return 16 + (2 if diestro else 3)
-    if tras_red:
-        return 8 + (2 if diestro else 3)
-    return 8 + (0 if diestro else 1)
+    if altura_rel < 0.75:
+        # altura media -> VOLLEY
+        return 8 + (2 if diestro else 3) if tras_red else 8 + (0 if diestro else 1)
+    # bola alta -> SENSYU
+    return 0 + (2 if diestro else 3) if tras_red else 0 + (0 if diestro else 1)
 
 
 # ----------------------------------------------------------------------
