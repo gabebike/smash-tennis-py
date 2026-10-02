@@ -22,6 +22,7 @@ class HUD:
         self.t += 1 / 60
         f = self.f
         W = screen.get_width()
+        H = screen.get_height()      # se usaba H sin definir en el HUD
         # barra superior
         pygame.draw.rect(screen, (24, 26, 30), (0, 0, W, 26))
         # marcadores por equipo

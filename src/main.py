@@ -33,7 +33,19 @@ FPS = 60
 VER = '0.0.1'
 
 
+# color de fondo por escenario (court.COURTS[].backdrop)
+FONDO = {
+    'dura': (36, 74, 52), 'tierra': (118, 80, 56), 'cesped': (44, 96, 48),
+    'noche': (22, 28, 48), 'montana': (72, 86, 98), 'playa': (206, 190, 146),
+    'templo': (126, 72, 56), 'resort': (46, 104, 118), 'estadio': (84, 72, 58),
+}
+
+
 def fondo_pantalla(cd, alto):
+    """Cielo + suelo de fondo. `cd` es un color RGB del escenario."""
+    if not (isinstance(cd, (tuple, list)) and len(cd) == 3
+            and all(isinstance(c, int) and 0 <= c <= 255 for c in cd)):
+        cd = (36, 74, 52)
     surf = pygame.Surface((W, H))
     surf.fill(cd)
     pygame.draw.rect(surf, (232, 226, 200), (0, 0, W, alto))
@@ -41,15 +53,18 @@ def fondo_pantalla(cd, alto):
     return surf
 
 
-def nueva_partida(n_hum=1, dobles=False, court_key='hard'):
-    return Partido(n_humanos=n_hum, dobles=dobles, court_key=court_key,
+def nueva_partida(n_humanos=1, dobles=False, court_key='hard'):
+    # El menu devuelve las claves 'n_humanos'/'dobles'/'court_key', pero el
+    # parametro se llamaba n_hum: al arrancar una partida desde el menu
+    # reventaba con TypeError. El juego no era jugable de principio a fin.
+    return Partido(n_humanos=n_humanos, dobles=dobles, court_key=court_key,
                    chars=[0, 8, 1, 9], semilla=random.randrange(9999))
 
 
 def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
                    fuente):
     surf = p.surface.bounce_vis
-    fondo = fondo_pantalla(p.court_def['backdrop'] and surf or (0, 0, 0), 0)
+    fondo = fondo_pantalla(FONDO.get(p.court_def['backdrop'], (36, 74, 52)), 0)
 
     teclas = pygame.key.get_pressed()
 
@@ -154,9 +169,21 @@ def main():
     font_grande = pygame.font.SysFont('consolas', 46, bold=True)
     hud = HUD(fuente)
 
-    cfg = menu(screen, clock, fuente, font_grande)
-    if cfg is None:
-        return
+    # --autoplay / --dobles / --pista=clave: arrancar sin pasar por el menu.
+    # Sirve para ver una demostracion y para hacer capturas de prueba sin
+    # depender del teclado, que no llega a pygame desde entrada sintetica.
+    argv = sys.argv[1:]
+    if '--autoplay' in argv:
+        dobles = '--dobles' in argv
+        key = 'hard'
+        for a in argv:
+            if a.startswith('--pista='):
+                key = a.split('=', 1)[1]
+        cfg = dict(n_humanos=4 if dobles else 0, dobles=dobles, court_key=key)
+    else:
+        cfg = menu(screen, clock, fuente, font_grande)
+        if cfg is None:
+            return
 
     p = nueva_partida(**cfg)
     cam = Camera(W, H)

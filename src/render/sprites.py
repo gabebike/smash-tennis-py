@@ -14,13 +14,21 @@ import os
 
 import pygame
 
-from . import court, characters
+from ..sim import court, characters
 
 FUENTE = os.path.join(os.path.dirname(__file__), '..', 'assets')
 
 
 def _d(c):
-    return tuple(int(c)) if isinstance(c, tuple) else c
+    """Normaliza una paleta a tuplas de tuplas.
+
+    Antes hacia tuple(int(c)), que al encontrar un elemento que ya era tupla
+    reventaba con TypeError al dibujar los jugadores: skin/shirt/hair son
+    tuplas de colores, no de numeros.
+    """
+    if isinstance(c, (tuple, list)):
+        return tuple(_d(x) for x in c)
+    return c
 
 
 def fondo(surface: Surface, court_key: str, w: int, h: int) -> Surface:
@@ -166,7 +174,9 @@ def sprite_raqueta(fase: float = 0.0) -> Surface:
 def sprite_pelota(esc: int = 1) -> Surface:
     r = max(1, 2 * esc)
     s = pygame.Surface((r * 2 + 2, r * 2 + 2), pygame.SRCALPHA)
-    pygame.draw.circle(s, (244, 240, 210), (1, 1, r * 2, r * 2))
+    # pygame.draw.circle es (superficie, color, centro, radio): se estaba
+    # pasando un rect como centro y reventaba al dibujar la pelota
+    pygame.draw.circle(s, (244, 240, 210), (r + 1, r + 1), r)
     if esc >= 2:
         pygame.draw.line(s, (200, 200, 170), (1, 1 + r), (r * 2, 1 + r), 1)
     return s

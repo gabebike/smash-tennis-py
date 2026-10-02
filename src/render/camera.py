@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 
-from . import court
+from ..sim import court
 
 
 class Camera:
