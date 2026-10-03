@@ -56,112 +56,125 @@ def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
                   bola_pos, con_banda: bool):
     """Pista en trapecio, proyectada con la camara del original.
 
-    La version anterior interpolaba el trapecio a mano con
-    "interp(t)" y sacaba las lineas de servicio de ahi. Eso era lo que hacia
-    que las lineas de saque se dibujaran en "V": en vez de proyectar cada
-    punto con la MISMA proyeccion que usa la pelota, se interpolaba en lineal
-    entre el ancho de arriba y el de abajo, que no es como funciona una
-    perspectiva. Ahora todo pasa por cam.proyectar().
+    Todo pasa por cam.proyectar(), que es la misma proyeccion que usa la
+    pelota. La version anterior interpolaba el trapecio a mano con "interp(t)",
+    y por eso las lineas de saque salian en "V": en vez de proyectar cada
+    punto con la MISMA proyeccion, se interpolaba en lineal entre el ancho de
+    arriba y el de abajo, que no es una perspectiva.
 
-    Lo que se dibuja, en el mismo sitio que el original: pista, banda de
-    saque, lineas de servicio, linea central de saque, laterales de saque y
-    la red. Las medidas salen de court.py.
+    EL ORDEN DE DIBUJO ES LO QUE DEFINE SI LOS LIMITES SE VEN
+    ===========================================================
+    Antes: relleno de dobles -> contorno blanco de dobles -> relleno de
+    simples -> franjas de color. Las franjas se pintaban ENCIMA del contorno
+    y lo tapaban, y el relleno de simples se comia su mitad interior. Las
+    lineas desaparecian justo donde hacen falta, en los bordes.
+
+    Ahora: relleno -> franjas -> simples -> y encima TODAS las lineas. El
+    trazo se dibuja el ultimo y no hay nada que lo tape.
+
+    EL GROSOR NO ES FIJO
+    ====================
+    Medido en el emulador a 256x224, las lineas de la pista son de 2 px
+    (romtools/pista_exacta.py: "3-4(2) 31-32(2) 223-224(2)"). A 800x600 eso
+    son 5 px. Con 2 px fijos las lineas se perdian al agrandar la ventana.
+
+    Los colores no son inventados: salen del histograma de las capturas del
+    emulador (romtools/colorpelota.py). El clon pintaba la pista azul antes,
+    que no se parecia en nada.
     """
     surf = next((c for c in court.COURTS if c['key'] == court_key),
                 court.COURTS[0])
-    # --- los colores NO son inventados: se sacaron del histograma de las
-    # capturas del emulador (romtools/colorpelota.py). Los mas frecuentes de
-    # la pista del original son (107,156,132) dentro, (90,132,115) y
-    # (66,107,90) en bandas, (156,206,181) y (140,181,165) en las franjas
-    # claras, y (173,140,115) el exterior. Antes el clon pintaba la pista
-    # azul, que no se parece en nada.
     COLORES = {
         'dura':   dict(dentro=(107, 156, 132), out=(90, 132, 115),
-                       linea=(255, 255, 255), extra=(66, 107, 90),
-                       fondo=(173, 140, 115)),
+                       linea=(255, 255, 255)),
         'tierra': dict(dentro=(176, 132, 96), out=(150, 112, 82),
-                       linea=(255, 255, 255), extra=(126, 94, 68),
-                       fondo=(198, 176, 142)),
+                       linea=(255, 255, 255)),
         'cesped': dict(dentro=(96, 150, 84), out=(78, 126, 70),
-                       linea=(240, 240, 236), extra=(64, 104, 58),
-                       fondo=(170, 168, 130)),
+                       linea=(240, 240, 236)),
         'noche':  dict(dentro=(58, 78, 110), out=(44, 60, 88),
-                       linea=(196, 200, 214), extra=(34, 46, 68),
-                       fondo=(28, 32, 48)),
+                       linea=(196, 200, 214)),
         'montana': dict(dentro=(140, 146, 152), out=(112, 120, 128),
-                        linea=(248, 248, 252), extra=(92, 100, 110),
-                        fondo=(186, 192, 198)),
+                        linea=(248, 248, 252)),
         'playa':  dict(dentro=(222, 200, 152), out=(202, 180, 134),
-                       linea=(255, 255, 255), extra=(176, 154, 112),
-                       fondo=(96, 168, 186)),
+                       linea=(255, 255, 255)),
         'templo': dict(dentro=(160, 118, 92), out=(132, 96, 74),
-                       linea=(244, 236, 220), extra=(108, 78, 60),
-                       fondo=(122, 96, 74)),
+                       linea=(244, 236, 220)),
         'resort': dict(dentro=(118, 178, 176), out=(94, 154, 154),
-                       linea=(255, 255, 255), extra=(74, 130, 132),
-                       fondo=(228, 226, 206)),
+                       linea=(255, 255, 255)),
         'estadio': dict(dentro=(108, 126, 92), out=(86, 102, 74),
-                        linea=(240, 244, 236), extra=(68, 82, 60),
-                        fondo=(94, 100, 108)),
+                        linea=(240, 244, 236)),
     }[surf['backdrop']]
     col_in = COLORES['dentro']
     col_out = COLORES['out']
     blanco = COLORES['linea']
     BH = court.BASELINE_HALF
     hw = court.DOUBLES_HALF_W
+    sg = court.SINGLES_HALF_W
+    SL = court.SERVICE_LINE
 
     def P(x, z):
-        # proyectar devuelve (sx, sy, escala); pygame quiere pares
         sx, sy, _e = cam.proyectar(x, z)
-        return (sx, sy)
+        return (int(sx), int(sy))
 
-    # --- pista de dobles (la exterior) y pista de simples (la interior)
-    for mitad, ancho_m, col in ((True, hw, col_out),
-                                (False, court.SINGLES_HALF_W, col_in)):
-        poly = [P(-ancho_m, -BH), P(ancho_m, -BH),
-                P(ancho_m, BH), P(-ancho_m, BH)]
-        pygame.draw.polygon(screen, col, poly)
-        if mitad:
-            pygame.draw.polygon(screen, blanco, poly, 2)
+    # grosor de linea proporcional a la ventana (2 px en el original)
+    ref = max(1.0, (cam.y_near - cam.y_far) / 158.0)
+    lw = max(1, round(2.0 * ref))
+    lw_fuerte = max(1, round(3.0 * ref))
 
-    # --- bandas de color alternas, como en el original ((107,156,132) alterna
-    # con (90,132,115)). Suavizadas: en el original el contraste entre ellas
-    # es de unos 20 niveles por canal y no un rayado.
-    BANDA = tuple(min(255, int(c * 1.0 + d * 0.62))
+    # ---------- 1. relleno de la pista de dobles
+    pygame.draw.polygon(screen, col_out,
+                        [P(-hw, -BH), P(hw, -BH), P(hw, BH), P(-hw, BH)])
+
+    # ---------- 2. franjas de cesped segado
+    #
+    # El original alterna (107,156,132) con (90,132,115). El contraste son
+    # unos 20 niveles por canal, no un rayado fuerte.
+    BANDA = tuple(min(255, int(c * 0.22 + d * 0.78))
                   for c, d in zip(col_in, col_out))
-    for i in range(7):
-        z0 = -BH + i * (2 * BH / 7)
-        z1 = z0 + (2 * BH / 7)
+    N = 8
+    for i in range(N):
         if i % 2:
             continue
-        pygame.draw.polygon(screen, BANDA, [
-            P(-hw, z0), P(hw, z0), P(hw, z1), P(-hw, z1)])
+        z0 = -BH + i * (2 * BH / N)
+        z1 = z0 + 2 * BH / N
+        pygame.draw.polygon(screen, BANDA,
+                            [P(-hw, z0), P(hw, z0), P(hw, z1), P(-hw, z1)])
 
-    # --- banda de saque y linea de servicio, a +-6.40 m
-    SL = court.SERVICE_LINE
+    # ---------- 3. pista de simples, como tono mas claro dentro
+    #
+    # En el original la zona de simples se distingue por el tono del cesped, no
+    # por una linea: las calles de dobles son de otro color de cesped.
+    pygame.draw.polygon(screen, col_in,
+                        [P(-sg, -BH), P(sg, -BH), P(sg, BH), P(-sg, BH)])
+
+    # ---------- 4. TODAS las lineas, encima de todo
+    #
+    # Laterales de dobles y lineas de fondo: el contorno del trapecio. En el
+    # emulador van de x=31..223 en y=52 a x=16..239 en y=204.
+    pygame.draw.lines(screen, blanco, True,
+                      [P(-hw, -BH), P(hw, -BH), P(hw, BH), P(-hw, BH)], lw)
+
+    # Laterales de simples: la linea interior, que en el original si se ve
+    pygame.draw.line(screen, blanco, P(-sg, -BH), P(-sg, BH), lw)
+    pygame.draw.line(screen, blanco, P(sg, -BH), P(sg, BH), lw)
+
+    # Linea central de saque: de la red a la linea de servicio, a cada lado
     for s in (-1, 1):
-        pygame.draw.line(screen, blanco, P(-hw, s * SL), P(hw, s * SL), 2)
-    # la banda de saque solo va desde el lateral hasta el centro de saque
+        pygame.draw.line(screen, blanco, P(0.0, 0.0), P(0.0, s * SL), lw)
+
+    # Lineas de servicio: cruzan la pista entera, de lateral a lateral
     for s in (-1, 1):
-        pygame.draw.line(screen, blanco, P(-hw, s * SL), P(0.0, s * SL), 2)
+        pygame.draw.line(screen, blanco, P(-hw, s * SL), P(hw, s * SL), lw)
 
-    # --- linea central de saque: solo dentro de las bandas
+    # Marcas de saque: 0.10 m, perpendiculares a la linea de servicio, en el
+    # centro. En tenis real son 10 cm; antes el clon hacia 20.
     for s in (-1, 1):
-        pygame.draw.line(screen, blanco, P(0.0, 0.0), P(0.0, s * SL), 2)
+        pygame.draw.line(screen, blanco,
+                         P(0.0, s * SL - 0.05), P(0.0, s * SL + 0.05),
+                         lw_fuerte)
 
-    # --- laterales de saque: desde la linea de servicio al fondo
-    for sx in (-1, 1):
-        for sz in (-1, 1):
-            pygame.draw.line(screen, blanco,
-                             P(sx * court.SINGLES_HALF_W, sz * SL),
-                             P(sx * court.SINGLES_HALF_W, sz * BH), 2)
-
-    # --- marcas de saque junto a la linea de servicio
-    for sx in (-1, 1):
-        for sz in (-1, 1):
-            pygame.draw.line(screen, blanco,
-                             P(sx * 0.1, sz * SL), P(sx * 0.1, sz * (SL + 0.2)),
-                             3)
+    # Las marcas de fondo (en el centro de la linea de fondo) NO se dibujan:
+    # en la vista de atras del original quedan ocultas por los jugadores.
 
 
 def dibujar_red(screen: Surface, cx: int, y: int, w: int, altura_px: float):
@@ -192,38 +205,107 @@ def dibujar_red(screen: Surface, cx: int, y: int, w: int, altura_px: float):
                          (cx + s * w // 2 - 3, y - h - 7, 6, h + 7))
 
 
-def sprite_jugador(ch, escala: int, frame: str = 'idle') -> Surface:
-    """Silueta del jugador. escala ~1 (lejos) a 3 (cerca)."""
-    w = max(8, 10 * escala)
-    h = max(14, 20 * escala)
-    s = pygame.Surface((w + 2 * escala, h + 2 * escala), pygame.SRCALPHA)
-    cx = s.get_width() // 2
-    pie = s.get_height() - escala
-    cab = pie - h
+def sprite_jugador(ch, alto_px: float) -> Surface:
+    """Silueta del jugador, de alto EXACTO el pedido, con los pies abajo.
+
+    Se pide la altura en PIXELES y no un entero de escala. Antes era
+    `esc = int(round(alto/20))` con un sprite de 20*esc px: eso cuantizaba el
+    tamano a saltos del 33%, y al moverse el jugador le cambiaba el cuerpo de
+    golpe.
+
+    EL LIENZO ES EL CUERPO, NADA MAS
+    =================================
+    Una version anterior metia la sombra dentro del lienzo y dejaba 4 unidades
+    de margen por debajo de los pies. Medido: para el jugador lejano el sprite
+    media 170 px y el cuerpo 112, o sea que los pies quedaban 57 px por encima
+    del suelo y el jugador flotaba.
+
+    Aqui el lienzo mide justo 20*K de alto, con los pies en la ultima fila, y
+    la sombra del suelo la dibuja main.py en la fila del suelo (que es donde
+    tiene que estar: en el suelo, no pegada al cuerpo).
+
+    Reparto vertical, en unidades desde los pies (y=0) hacia arriba, y=-20 es
+    la cabeza:
+        piernas -6.0..-1.0   pantaloncillo -8.5..-5.0
+        torso  -14.5..-7.5   cabeza -20.0..-13.5
+    Medido en la captura del emulador (romtools/sprites.py): el sprite es
+    achaparrado, relacion alto/ancho de 1.7-1.9, con cabeza grande.
+    """
+    alto_px = max(8.0, float(alto_px))
+    K = max(1, int(round(alto_px / 20.0)))       # supersample entero
+    h0 = 20 * K                                  # alto del cuerpo
+    w = 11 * K + 2 * K                           # margen lateral para el pelo
+    s = pygame.Surface((w, h0), pygame.SRCALPHA)
+    cx = w // 2
+    pie = h0                                     # los pies, en la ultima fila
+
     skin = _d(ch.skin)
     shirt = _d(ch.shirt)
     hair = _d(ch.hair)
-    # piernas
-    lw = max(1, escala)
-    pygame.draw.rect(s, skin, (cx - 3 * escala, pie - 5 * escala, 2 * escala, 5 * escala))
-    pygame.draw.rect(s, skin, (cx + escala, pie - 5 * escala, 2 * escala, 5 * escala))
-    # torso
-    pygame.draw.rect(s, shirt, (cx - 3 * escala, cab + 5 * escala, 6 * escala, 7 * escala))
-    # cabeza
-    pygame.draw.rect(s, skin, (cx - 2 * escala, cab, 4 * escala, 5 * escala))
-    # pelo segun HEAD
+
+    def bloque(color, x0, x1, y0, y1):
+        """x0..x1 desde el centro, y0..y1 desde los pies (hacia arriba).
+
+        Todo tiene que caber entre y=0 y y=-20. Si algo se sale, se recorta y
+        smoothscale aplasta lo que queda.
+        """
+        pygame.draw.rect(
+            s, color,
+            (int(cx + x0 * K), int(pie + y0 * K),
+             max(1, int(round((x1 - x0) * K))),
+             max(1, int(round((y1 - y0) * K)))))
+
+    # --- piernas: se ven, el pantaloncillo es corto
+    bloque(skin, -2.2, -0.5, -6.0, -1.0)
+    bloque(skin, 0.5, 2.2, -6.0, -1.0)
+    # zapatillas
+    bloque((58, 48, 42), -2.4, -0.5, -1.0, 0.0)
+    bloque((58, 48, 42), 0.5, 2.4, -1.0, 0.0)
+
+    # --- pantaloncillo blanco
+    bloque((244, 244, 248), -3.0, 3.0, -8.5, -5.0)
+
+    # --- torso con polo
+    bloque(shirt, -3.2, 3.2, -14.5, -7.5)
+
+    # --- cabeza
+    bloque(skin, -2.3, 2.3, -20.0, -13.5)
+
+    # --- pelo segun HEAD: corto, melena, rabo, gorro, calvo
     hj = [0, 2, 1, 3, 4][ch.head % 5]
-    if hj == 0:      # corto
-        pygame.draw.rect(s, hair, (cx - 2 * escala, cab, 4 * escala, escala))
-    elif hj == 2:    # melena
-        pygame.draw.rect(s, hair, (cx - 3 * escala, cab - escala, 6 * escala, 3 * escala))
-    elif hj == 1:    # rabo
-        pygame.draw.rect(s, hair, (cx - 2 * escala, cab, 4 * escala, escala))
-        pygame.draw.rect(s, hair, (cx + 2 * escala, cab + escala, 2 * escala, 3 * escala))
-    elif hj == 3:    # gorro
-        pygame.draw.rect(s, shirt, (cx - 3 * escala, cab - escala, 6 * escala, 2 * escala))
-    elif hj == 4:    # calvo
-        pygame.draw.rect(s, skin, (cx - 2 * escala, cab, 4 * escala, escala))
+    if hj == 0:        # corto
+        bloque(hair, -2.5, 2.5, -20.0, -18.0)
+    elif hj == 2:      # melena
+        bloque(hair, -2.9, 2.9, -20.0, -14.5)
+    elif hj == 1:      # rabo
+        bloque(hair, -2.5, 2.5, -20.0, -18.0)
+        bloque(hair, 2.1, 3.8, -18.5, -15.0)
+    elif hj == 3:      # gorro
+        bloque(shirt, -2.6, 2.6, -20.0, -17.5)
+    elif hj == 4:      # calvo
+        bloque(skin, -2.4, 2.4, -19.8, -18.4)
+
+    # Se escala SIEMPRE, incluso con K == 1. Con K=1 el lienzo mide 20 px y lo
+    # pedido puede ser 18: sin el smoothscale la altura no era la pedida y los
+    # pies no apoyaban donde tocaba.
+    return pygame.transform.smoothscale(
+        s, (max(1, int(round(w * alto_px / h0))), max(1, int(round(alto_px)))))
+
+
+def sombra_jugador(alto_px: float, ancho_px: float) -> Surface:
+    """Sombra en el suelo, aparte del cuerpo.
+
+    Va pegada a la fila del suelo (sy), no al cuerpo: una sombra esta en el
+    suelo aunque el jugador este en el aire.
+
+    PITfall: pygame.draw NO mezcla sobre SRCALPHA, sustituye el pixel entero.
+    Con alpha alto sale una mancha solida, no una sombra: por eso va bajo.
+    """
+    a = max(6.0, float(ancho_px))
+    w = int(round(a))
+    h = max(3, int(round(w * 0.34)))
+    s = pygame.Surface((w, h), pygame.SRCALPHA)
+    pygame.draw.ellipse(s, (0, 0, 0, 55), pygame.Rect(0, 0, w, h))
     return s
 
 

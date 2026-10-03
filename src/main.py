@@ -117,24 +117,40 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
     for j in sorted(p.jugadores, key=lambda j: j.z):
         sx, sy, _e = cam.proyectar(j.x, j.z)
         alto = 2.40 * cam.px_m_vertical(j.z)
-        # sprite_jugador mide 20*escala px de alto
-        esc = max(1, int(round(alto / 20.0)))
-        sp = sprites.sprite_jugador(j.ch, esc)
-        screen.blit(sp, (sx - sp.get_width() // 2, sy - sp.get_height() + 2))
+        # sprite_jugador pide la ALTURA EN PIXELES, no un entero de escala.
+        # Antes era esc = int(round(alto/20)) con un sprite de 20*esc px, y eso
+        # cuantizaba el tamano a saltos del 33%: un jugador de 36 px se
+        # dibujaba a 40 px y uno de 44 px tambien a 40. Al moverse por la
+        # pista le cambiaba el cuerpo de golpe.
+        sp = sprites.sprite_jugador(j.ch, alto)
+        # La sombra va en el SUELO, en sy, y aparte del cuerpo: una sombra esta
+        # en el suelo aunque el jugador este en el aire. Antes estaba dentro
+        # del sprite, y ademas el lienzo del sprite era mas alto que el cuerpo
+        # (170 px de lienzo para 112 px de cuerpo), con lo que los pies quedaban
+        # 57 px por encima del suelo y el jugador flotaba.
+        sh = sprites.sombra_jugador(alto, sp.get_width() * 0.9)
+        screen.blit(sh, (sx - sh.get_width() // 2,
+                         sy - sh.get_height() // 2))
+        # El sprite mide EXACTAMENTE el cuerpo, con los pies en su ultima fila,
+        # asi que get_height() es la altura del cuerpo y los pies caen en sy.
+        screen.blit(sp, (sx - sp.get_width() // 2, sy - sp.get_height()))
         if j.swing_t > 0:
             fase = 1.0 - (j.swing_t / 0.30)
             rq = sprites.sprite_raqueta(fase)
-            screen.blit(rq, (sx + esc * 3, sy - sp.get_height() + 4))
+            screen.blit(rq, (sx + sp.get_width() // 5,
+                             sy - sp.get_height() + 6))
 
     # pelota
     #
-    # Se dibuja unas 3 VECES mas grande que su tamano real. Medido en el
+    # Se dibuja unas 2.55 VECES su tamano real: el multiplicador era 3.0
+    # y queda un 15% mas grande de lo pedido (3.0 * 0.85 = 2.55).
+    # Medido en el
     # original: el blob amarillo ocupa de 3 a 7 px, y con 23.4 px/m eso son
     # de 0.13 a 0.30 m de ancho, cuando una pelota de tenis real mide
     # 0.067 m. A tamano real aqui quedaria en 2 px y no se veria.
     b = p.ball.ball
     sx, sy, _e = cam.proyectar_y(b.x, b.z, b.y)
-    esc = max(2, int(round(2 * BALL_R * 3.0 * cam.px_m_vertical(b.z))))
+    esc = max(1, int(round(2 * BALL_R * 2.55 * cam.px_m_vertical(b.z))))
     screen.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
 
     hud.dibujar(screen, p, fuente)

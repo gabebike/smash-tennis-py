@@ -125,12 +125,14 @@ def main():
     for j in sorted(p.jugadores, key=lambda j: j.z):
         sx, sy, _e = cam.proyectar(j.x, j.z)
         alto = 2.40 * cam.px_m_vertical(j.z)
-        esc = max(1, int(round(alto / 20.0)))
-        sp = sprites.sprite_jugador(j.ch, esc)
-        pantalla.blit(sp, (sx - sp.get_width() // 2, sy - sp.get_height() + 2))
+        sp = sprites.sprite_jugador(j.ch, alto)
+        sh = sprites.sombra_jugador(alto, sp.get_width() * 0.9)
+        pantalla.blit(sh, (sx - sh.get_width() // 2,
+                           sy - sh.get_height() // 2))
+        pantalla.blit(sp, (sx - sp.get_width() // 2, sy - sp.get_height()))
     b = p.ball.ball
     sx, sy, _e = cam.proyectar_y(b.x, b.z, b.y)
-    esc = max(2, int(round(2 * BALL_R * 3.0 * cam.px_m_vertical(b.z))))
+    esc = max(1, int(round(2 * BALL_R * 2.55 * cam.px_m_vertical(b.z))))
     pantalla.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
 
     salida = Path(__file__).parent / 'smoke.png'
