@@ -54,11 +54,26 @@ def main():
         print('no encuentro python en el PATH')
         return 1
 
+    # OJO: antes era shutil.rmtree(p, ignore_errors=True), que se TRAGA el
+    # fallo. Con una copia del juego corriendo, dist\SmashTennis.exe se
+    # quedaba puesto, el build de PyInstaller reventaba con PermissionError, y
+    # main() aun asi imprimia "Tamano: 16.7 MB" y "Para jugar: ..." con el
+    # EJECUTABLE VIEJO. Ahora se comprueba.
     for d in ('build', 'dist'):
         p = AQUI / d
+        if not p.is_dir():
+            continue
+        shutil.rmtree(p, ignore_errors=True)
         if p.is_dir():
-            print(f'borrando {d}/ anterior')
-            shutil.rmtree(p, ignore_errors=True)
+            print(f'\nERROR: no he podido borrar {d}/.')
+            if (AQUI / 'dist' / f'{NOMBRE}.exe').exists():
+                print('Hay una copia del juego CORRIENDO. Ciérrala')
+                print('(la ventana del juego, o el proceso SmashTennis en el')
+                print('administrador de tareas) y vuelve a lanzar esto.')
+                print('Si no, el ejecutable que hay en dist/ es VIEJO y no')
+                print('tiene los cambios nuevos.')
+            return 1
+        print(f'borrando {d}/ anterior')
     spec = AQUI / f'{NOMBRE}.spec'
     if spec.exists():
         spec.unlink()
@@ -91,12 +106,19 @@ def main():
         print(f'Tests:      {AQUI / "dist" / "test.exe"}')
 
     exe = AQUI / 'dist' / (NOMBRE + '.exe')
-    if exe.exists():
-        mb = exe.stat().st_size / (1024 * 1024)
-        print(f'\nTamano: {mb:.1f} MB')
-        print('Para jugar:   dist\\' + NOMBRE + '.exe')
-        print('Para la demo: dist\\' + NOMBRE + '.exe --autoplay')
-    return 0 if ok else 1
+    if not ok:
+        print('\nEL JUEGO NO SE HA CONSTRUIDO. Lo de abajo NO lo uses.')
+        return 1
+    if not exe.exists():
+        print('\nEL JUEGO NO SE HA CONSTRUIDO: no existe el ejecutable.')
+        return 1
+    mb = exe.stat().st_size / (1024 * 1024)
+    print(f'\nTamano: {mb:.1f} MB')
+    print('Para jugar:   dist\\' + NOMBRE + '.exe')
+    print('Para la demo: dist\\' + NOMBRE + '.exe --autoplay')
+    if not ok2:
+        print('\nAviso: los tests NO se han construido, solo el juego.')
+    return 0
 
 
 if __name__ == '__main__':
