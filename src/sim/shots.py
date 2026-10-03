@@ -92,19 +92,19 @@ class Shot:
 # la camara corregida, p25 21.5 y p75 28.6. Por eso las familias de fondo van
 # de 21 a 29 y no todas iguales.
 FAMILIAS = {
-    # velocidad horizontal (m/s) y velocidad vertical (m/s)
+    # velocidad horizontal (m/s) y spin. La vz NO esta aqui: va una a una en
+    # VZ_POR_GOLPE, porque hay que resolverla por golpe (ver el comentario de
+    # esa tabla).
     #
     # Las velocidades horizontales son las del ORIGINAL, medidas con la camara
     # corregida (romtools/pelota9.py): mediana en planta 26.1 m/s. Estaban un
     # 11% bajas porque el rebote frenaba la horizontal y porque la tabla se
     # afinó cuando la gravedad era la de la Tierra.
-    'sensyu':  dict(speed=30.0, vz=14.5, spin=20.0),
-    # KYOUTUU: con vz=15.5 a 29.5 m/s se iba de fondo (medido: rebote en
-    # z=-12.11, y la linea de fondo esta en -11.885). Bajado a 12.5.
-    'kyoutuu': dict(speed=29.5, vz=12.5, spin=32.0),
-    'volley':  dict(speed=26.5, vz=13.0, spin=26.0),
-    'lvolley': dict(speed=23.0, vz=19.0, spin=16.0),
-    'hvolley': dict(speed=28.5, vz=16.5, spin=40.0),
+    'sensyu':  dict(speed=30.0, spin=20.0),
+    'kyoutuu': dict(speed=29.5, spin=32.0),
+    'volley':  dict(speed=26.5, spin=26.0),
+    'lvolley': dict(speed=23.0, spin=16.0),
+    'hvolley': dict(speed=28.5, spin=40.0),
 }
 
 # Punto de contacto de cada familia: (distancia a la red, altura).
@@ -148,31 +148,58 @@ def _build():
     fams = [('SENSYU', 'sensyu'), ('KYOUTUU', 'kyoutuu'),
             ('VOLLEY(L)', 'volley'), ('L-VOLLEY', 'lvolley'),
             ('H-VOLLEY', 'hvolley')]
-    # los 4 sub-tipos: (etiqueta, forehand, factor de velocidad, factor de vz,
-    #                  factor de spin, sweet)
+    # los 4 sub-tipos: (etiqueta, forehand, factor de velocidad, sweet)
     subs = [
-        ('FORE-A', True, 1.00, 1.00, 1.00, 1.00),
-        ('FORE-B', False, 0.94, 0.88, 0.86, 0.92),
-        ('BACK-A', True, 0.97, 1.12, 1.12, 0.96),
-        ('BACK-B', False, 0.90, 0.88, 0.80, 0.88),
+        ('FORE-A', True, 1.00, 1.00),
+        ('FORE-B', False, 0.94, 0.92),
+        ('BACK-A', True, 0.97, 0.96),
+        ('BACK-B', False, 0.90, 0.88),
     ]
     i = 0
     for fam, key in fams:
         cfg = FAMILIAS[key]
-        for var, fh, sp, fvz, sn, sw in subs:
+        for j, (var, fh, sp, sw) in enumerate(subs):
             out.append(Shot(idx=i, family=fam, variant=var, forehand=fh,
                             speed=cfg['speed'] * sp,
-                            vz=cfg['vz'] * fvz,
-                            spin=cfg['spin'] * sn,
+                            vz=VZ_POR_GOLPE[i],
+                            spin=cfg['spin'] * _SPIN_VAR[j],
                             sweet=sw))
             i += 1
     # SMASH A, SMASH B, SERVICE A, SERVICE B
-    out.append(Shot(20, 'SMASH', 'A', True, VEL_SMASH, VZ_SMASH, 10.0, 1.00))
-    out.append(Shot(21, 'SMASH', 'B', False, VEL_SMASH_B, VZ_SMASH_B, 6.0, 0.94))
-    out.append(Shot(22, 'SERVICE', 'A', True, VEL_SAQUE, VZ_SAQUE, 12.0, 1.00))
-    out.append(Shot(23, 'SERVICE', 'B', False, VEL_SAQUE_B, VZ_SAQUE * 0.82,
+    out.append(Shot(20, 'SMASH', 'A', True, VEL_SMASH, VZ_POR_GOLPE[20],
+                    10.0, 1.00))
+    out.append(Shot(21, 'SMASH', 'B', False, VEL_SMASH_B, VZ_POR_GOLPE[21],
+                    6.0, 0.94))
+    out.append(Shot(22, 'SERVICE', 'A', True, VEL_SAQUE, VZ_POR_GOLPE[22],
+                    12.0, 1.00))
+    out.append(Shot(23, 'SERVICE', 'B', False, VEL_SAQUE_B, VZ_POR_GOLPE[23],
                     4.0, 0.96))
     return tuple(out)
+
+
+# La vz de CADA golpe, resuelta una a una con calibra_vz.py.
+#
+# Antes se multiplicaba la vz de la familia por un factor por variante
+# (1.00, 0.88, 1.12, 0.88). Eso ya no vale: al bajar el drag de Cd 0.55 a 0.08
+# los golpes llegan un 30% mas lejos, y ademas la vz necesaria depende de la
+# velocidad, que cambia por variante. La solucion por variante no sale de un
+# factor limpio (medido: 8.62, 9.81, 9.06, 11.01 para SENSYU), asi que cada
+# golpe lleva la suya, ya resuelta.
+#
+# El objetivo de caida de cada familia (calibra_vz.py):
+#   SENSYU -9.5, KYOUTUU -9.0, VOLLEY -6.5, L-VOLLEY -4.5, H-VOLLEY -10.2,
+#   SMASH -7.5, SERVICE -4.2 (dentro del cuadro de saque, que esta a 6.40)
+VZ_POR_GOLPE = (
+    8.62, 9.81, 9.06, 11.01,      # SENSYU
+    8.12, 9.63, 8.73, 10.62,      # KYOUTUU
+    7.94, 9.16, 8.28, 10.41,      # VOLLEY(L)
+    8.44, 9.96, 9.03, 11.83,      # L-VOLLEY
+    9.01, 10.66, 9.67, 12.19,     # H-VOLLEY
+    -3.64, -1.56,                 # SMASH A, B
+    2.13, 4.49,                   # SERVICE A, B
+)
+
+_SPIN_VAR = (1.00, 0.86, 1.12, 0.80)
 
 
 SHOTS = _build()
