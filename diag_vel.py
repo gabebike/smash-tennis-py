@@ -1,16 +1,25 @@
 """
 diag_vel.py - Velocidades de la pelota en el CLON, medidas igual que el original.
 
-El original se midio con romtools/pelota8.py: regresiones lineales sobre
+El original se midio con romtools/pelota9.py: regresiones lineales sobre
 ventanas deslizantes de 11 frames con R2 > 0.97, en coordenadas de mundo.
 Aqui se hace exactamente lo mismo sobre la simulacion, para que las dos
 tablas sean comparables.
 
-Referencia del original (642 ventanas fiables):
-    lateral |vx|   mediana   3.04 m/s   p90   4.48   max   7.25
-    profundidad    mediana  25.59 m/s   p90  32.72   max  68.38
-    TOTAL          mediana  25.77 m/s   p10  17.82   p90  32.99
-    reparto: 11% lateral, 89% profundidad
+REFERENCIA DEL ORIGINAL - CAMARA CORREGIDA (662 ventanas)
+=========================================================
+La referencia que estaba antes (3.04 / 25.59 / 25.77) venia de una camara
+calibrada con y_h=-128.4, C=9000, u_red=38.56. Esa camara se demostro
+equivocada al ajustarla a las CINCO lineas de la pista; la buena es
+y(z) = -611.45 + 81431/(111.23 - z), con 0.43 px de error (romtools/camara2.py).
+Remedida con la buena (romtools/pelota9.py, 662 ventanas):
+
+    lateral |vx|   mediana   4.05 m/s   p90   6.04
+    profundidad    mediana  25.75 m/s   p90  30.19
+    TOTAL          mediana  26.09 m/s   p10  14.82   p90  30.68
+    reparto: 12% lateral, 88% profundidad
+
+La profundidad casi no se movio (25.59 -> 25.75). Lo que cambio es la lateral.
 """
 from __future__ import annotations
 
@@ -27,10 +36,11 @@ VENTANA = 11
 R2_MIN = 0.97
 
 ORIGINAL = dict(
-    vx_med=3.04, vx_p90=4.48, vx_max=7.25,
-    vz_med=25.59, vz_p90=32.72, vz_max=68.38,
-    v_med=25.77, v_p10=17.82, v_p90=32.99, v_max=68.41,
-    lat_pct=11,
+    # con la camara corregida (romtools/pelota9.py, 662 ventanas)
+    vx_med=4.05, vx_p90=6.04, vx_max=13.0,
+    vz_med=25.75, vz_p90=30.19, vz_max=72.0,
+    v_med=26.09, v_p10=14.82, v_p90=30.68, v_max=72.0,
+    lat_pct=12,
 )
 
 

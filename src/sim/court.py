@@ -28,6 +28,26 @@ COURT_W_DBL = DOUBLES_HALF_W * 2
 COURT_W_SGL = SINGLES_HALF_W * 2
 
 
+# --- gravedad del juego ------------------------------------------------------
+#
+# NO es la de la Tierra. Viene del prototipo, que funciona bien, y lo que se
+# traslada es la RAZON sin dimension g*L/v^2, que es la que define como cae la
+# pelota respecto a como avanza. El prototipo tiene 1.116; con la velocidad
+# medida en el original (26.1 m/s con la camara corregida, romtools/pelota9.py)
+# y la longitud real de la pista:
+#
+#     g = 1.116 * 26.1^2 / 23.77 = 32.0 m/s^2
+#
+# Con g = 9.81 la pelota sale casi plana y no hay elevacion que la haga entrar
+# en pista sin globos. Con 32 cae deprisa, y por eso 29 grados dan 18 m, que es
+# justo lo que hace el prototipo. Ver la cabecera de shots.py.
+G_TIERRA = 9.81
+G_JUEGO = 32.0
+
+# rebote vertical del prototipo
+RESTITUCION_PROTO = 0.60
+
+
 class Surface:
     """Parametros de una superficie. Los valores son estimados a partir de lo
     que documenta el manual europeo; se ajustaran con pruebas de juego.
@@ -57,9 +77,18 @@ class Surface:
 #  NAMCO CLAY   : "La velocidad al rebotar se reduce... masPronunciado
 #                 cuando la pelota se golpea suavemente"
 SURFACES = {
-    'hard': Surface('DURA', 0.80, 0.86, 0.9965, 0.72, 1.00, (36, 8), 1.00),
-    'clay': Surface('TIERRA', 0.74, 0.90, 0.9972, 0.80, 0.90, (30, 6), 0.86),
-    'grass': Surface('CESped', 0.72, 0.82, 0.9975, 0.78, 0.94, (34, 5), 0.90),
+    # friction: el prototipo NO frena la velocidad horizontal en el rebote,
+    # solo refleja la vertical (vz = |vz| * 0.60). El clon multiplicaba vx y
+    # vz por 0.88-0.84 y eso hacia perder un 17% de la velocidad en vuelo: se
+    # salia a 26.3 m/s y veinte frames despues iba a 22.0. El original no
+    # pierde nada comparable.
+    #
+    # Se deja una diferencia pequena entre superficies porque el manual
+    # europeo dice que en tierra "la velocidad al rebotar se reduce mas", y
+    # test.py lo comprueba. Antes era 0.84-0.92, ahora 0.96-1.00.
+    'hard': Surface('DURA', 0.60, 1.00, 0.9965, 0.72, 1.00, (36, 8), 1.00),
+    'clay': Surface('TIERRA', 0.56, 0.96, 0.9972, 0.80, 0.90, (30, 6), 0.86),
+    'grass': Surface('CESped', 0.54, 0.98, 0.9975, 0.78, 0.94, (34, 5), 0.90),
 }
 
 # Las 9 pistas del original. Solo 3 son "reales" (namco); las otras 6 son

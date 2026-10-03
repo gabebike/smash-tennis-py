@@ -1,46 +1,57 @@
 """
-camera.py - Camara y proyeccion, IGUAL que la del original.
+camera.py - Camara y proyeccion, CALIBRADAS con las cinco lineas medidas.
 
-Lo que se ve en el emulador: vista desde detras del jugador de abajo, con la
-red en horizontal y la pista en trapecio. OpenRetro etiqueta el juego como
-"angle / behind".
+LA CORRECCION IMPORTANTE
+========================
+La version anterior usaba y_h=-128.4, C=9000, u_red=38.56. Esos numeros
+venian de un ajuste de cuatro puntos de control a un pinhole, y el pinhole se
+dio por bueno sin comprobarlo con las lineas que faltaban. Al comprobarlo con
+las CINCO lineas de la pista, los valores viejos no encajan: la linea de
+servicio lejana cae donde el modelo dice 80.8 px y la medida es 81, pero la
+razon de profundidades sale mal.
 
-LA PROYECCION NO ES INVENTADA, ESTA MEDIDA
-===========================================
-La version anterior usaba una escala falsa: e = 1 - 0.48*t y el ancho
-pasaba de w_near a 0.52*w_near, o sea un 48% de estrechamiento entre la
-linea de fondo cercana y la lejana. La del original es un 14%: se midieron
-las verticales de la pista en 41 frames (romtools/lineas.py) y salen
-rectas con pendiente de 0.100 px por fila.
+La version nueva se ajusta a las cinco y da 0.43 px de error cuadratico medio.
 
-Ademas la original usa UNA PERSPECTIVA de verdad en el eje vertical y una
-escala casi lineal en el horizontal, que es lo que hace que la pista se vea
-tan aplastada (la captura de 256x224 ocupa 194 px de ancho y 159 de alto
-para 10.97 x 23.77 m: 3.8 veces mas pixeles por metro en horizontal que en
-vertical).
+MEDIDAS (emulador, 256x224, 1801 capturas)
+=========================================
+  z = -11.885 m  fondo lejano        y =  50
+  z =  -6.40 m  servicio lejana     y =  81
+  z =   0       BASE de la red      y = 120
+  z =  +6.40 m  servicio cercana    y = 166
+  z = +11.885 m  fondo cercano       y = 208
 
-Los tres parametros salen de ajustar:
+  OJO con la red: se dibuja como una BANDA de y=105 a y=120 (color (0,156,41)).
+  y=105 es el borde superior; y=120, donde toca el suelo, es el z=0. Confundir
+  los dos fue lo queARRY a dar por rota una camara que si funciona.
 
-    y(z) = y_horizonte + C / (u_red - z)
+  Laterales, medidos fila a fila (simetria verificada, centro x=127.5):
+  y=52  ->  x=31..224   separacion 194 px
+  y=200 ->  x=16..239   separacion 224 px
+  y   separacion(y) = 183.46 + 0.2027*y       (lineal: los laterales son rectas)
 
-con la linea de fondo lejana en y=50, la RED en y=105 (la linea blanca de
-ancho completo) y la cercana en y=209:
+EL AJUSTE
+=========
+    y(z) = -611.45 + 81431/(111.23 - z)
 
-    y_horizonte = -128.4 px      C = 9000 px*m      u_red = 38.56 m
+  camara a 111.23 m de la red, horizonte en y=-611.5 px, error 0.43 px.
 
-La escala horizontal es aparte, porque NO sigue la misma perspectiva. Con la
-profundidad deducida de la vertical, las medidas dan 23.45 px/m en el fondo
-lejano y 26.80 en el cercano: 14% mas, frente al 72% que daria la
-perspectiva real. Ajuste lineal:
+LA ANCHURA VA POR SEPARADO, Y HAY UN MOTIVO
+============================================
+Con la vertical, el mismo pinhole pediria que los laterales crecieran un 23.9%
+de y=52 a y=200. Miden un 15.5%. No es un error de ajuste: los laterales se
+han medido como rectas, una a una. El juego dibuja la anchura con su propia
+escala, un 6.8% mas plana que la de profundidad. Por eso esta clase tiene DOS
+escalas y no una.
 
-    px_por_m(z) = 25.20 + 0.1537*z
+LA ALTURA
+=========
+La red mide 0.914 m en el centro y ocupa 15 px: en z=0 hay 16.41 px por metro
+de altura. Con eso, y con que la vertical del pinhole va de y=-611.5 (horizonte)
+a y=120.65 (suelo en z=0), sale que la camara esta a
 
-Comprobacion independiente: en la red (z=0) predice 25.20 px/m, o sea
-laterales en x=23.8 y 231.2 de 256. MEDIDO en y=100..108: x=26 y 228.
+    H = 732.1 / 16.41 = 44.6 m de altura
 
-En 256x224 eso deja la pista de 194 a 221 px de ancho y de 50 a 209 px de
-alto, que es justo lo que se ve en las capturas del emulador. Esta clase
-reproduce esa proyeccion escalada a cualquier ventana.
+que es un dato independiente de la anchura, porque sale de la banda de la red.
 """
 
 from __future__ import annotations
@@ -49,32 +60,61 @@ import math
 
 from ..sim import court
 
-# --- parametros medidos del original (romtools/camara_orig.py) ---------------
-_C_VERT = 9000.0           # px*m
-_U_RED = 38.56             # m de la camara a la red
-_Y_HORIZONTE = -128.4      # px
+# --- vertical: el pinhole ajustado a las cinco lineas ------------------------
+_U_RED = 111.23            # m de la camara a la red
+_C_VERT = 81431.0          # px*m
+_Y_HORIZONTE = -611.45     # px
 
-_Y_FAR = 50.0              # linea de fondo lejana, de 224
-_Y_NEAR = 209.0            # linea de fondo cercana, de 224
-_REF_W = 256               # ancho de referencia
-_REF_H = 224               # alto de referencia
+# las cinco medidas, en px de una pantalla de 224 de alto
+_REF_H = 224
+_REF_W = 256
+_Y_FAR = 50.0              # z = -11.885
+_Y_NEAR = 208.0             # z = +11.885
 
-_PX_M_RED = 25.20          # px por metro en la red, de 256
-_PX_M_PEND = 0.1537
+# --- horizontal: los laterales, medidos como rectas --------------------------
+_SEP_A = 183.46            # separacion(y) = _SEP_A + _SEP_B*y
+_SEP_B = 0.2027
+_ANCHO_REAL = 10.97        # m, dobles
 
-# fraccion del ancho de pantalla que ocupa el semiancho en la red
-# Semiancho de las lineas de SIMPLES en metros (court.SINGLES_HALF_W). En el
-# original, esas son las verticales medidas; la de dobles queda a 5.485 m, que
-# en la red son 138 px de 256, o sea justo el ancho de la pantalla.
-_SEM_M = 4.115
-_SEMANCHO_FRAC = (_PX_M_RED * _SEM_M) / _REF_W     # 0.4052
+# --- altura: de la banda de la red -------------------------------------------
+_NET_ALTO = 0.914          # m
+_NET_PX = 15.0             # la red ocupa y=105..120
+_K_RED = _NET_PX / _NET_ALTO
+_H_CAM = (_C_VERT / _U_RED) / _K_RED        # 44.6 m
+
+
+def y_suelo_original(z: float) -> float:
+    """Fila del suelo en la pantalla de referencia, para la profundidad z."""
+    return _Y_HORIZONTE + _C_VERT / (_U_RED - z)
+
+
+def z_de_y_original(y: float) -> float:
+    return _U_RED - _C_VERT / (y - _Y_HORIZONTE)
+
+
+def separacion_original(y: float) -> float:
+    return _SEP_A + _SEP_B * y
+
+
+def k_altura_original(z: float) -> float:
+    """Pixeles por metro de ALTURA a la profundidad z (pantalla de referencia)."""
+    return (y_suelo_original(z) - _Y_HORIZONTE) / _H_CAM
 
 
 class Camera:
-    """Proyeccion del original escalada a la ventana actual."""
+    """Proyeccion del original, escalada a la ventana actual.
 
-    def __init__(self, w: int, h: int, margen_sup: float = 0.222,
+    Se conservan los mismos nombres de metodo que antes, para no tocar el
+    render: y_de_z, z_de_y, escala_x, proyectar, proyectar_y, px_m_vertical,
+    y_red, ancho_red, rect_pista.
+    """
+
+    def __init__(self, w: int, h: int, margen_sup: float = 0.245,
                  margen_inf: float = 0.067):
+        # margen_sup: en el original la pista empieza en y=50 de 224, o sea un
+        # 22.3% de margen arriba, y ahi caben los 36 px del jugador que esta
+        # detras de la linea de fondo. Con 0.208 el sprite se cortaba por la
+        # cabeza en ventanas altas.
         self.w = w
         self.h = h
         self.margen_sup = margen_sup
@@ -86,48 +126,67 @@ class Camera:
         mx = int(self.w * 0.03)
         self.rect = (mx, 0, self.w - 2 * mx, self.h)
         self.cx = self.rect[0] + self.rect[2] // 2
-        # las dos lineas de fondo, con los margenes de la ventana
         self.y_far = int(self.h * self.margen_sup)
         self.y_near = int(self.h * (1.0 - self.margen_inf))
-        # semiancho en pixeles en la red
-        self.sem_red = self.rect[2] * _SEMANCHO_FRAC
+        # la escala de referencia que lleva de la pantalla de 224 a esta ventana
+        self.ref_scale = (self.y_near - self.y_far) / (_Y_NEAR - _Y_FAR)
+        # semiancho de las lineas de SIMPLES en pixeles, con la escala buena
+        sem_red_m = court.SINGLES_HALF_W
+        self.sem_red = sem_red_m * self._px_m_x_en_y(self._y_de_z0()) * self.w / _REF_W
 
     # ------------------------------------------------------------------
     @staticmethod
-    def _t_original(z: float) -> float:
-        """z normalizado en la proyeccion del original: 0 en el fondo
-        lejano, 1 en el cercano. Reproduce la perspectiva real."""
-        y = _Y_HORIZONTE + _C_VERT / (_U_RED - z)
-        return (y - _Y_FAR) / (_Y_NEAR - _Y_FAR)
+    def _y_original(z: float) -> float:
+        return y_suelo_original(z)
 
-    @classmethod
-    def _y_original(cls, z: float) -> float:
-        return _Y_HORIZONTE + _C_VERT / (_U_RED - z)
+    @staticmethod
+    def _z_original(y: float) -> float:
+        return z_de_y_original(y)
+
+    def _y_de_z0(self) -> float:
+        """Fila de z=0 en la pantalla de referencia."""
+        return y_suelo_original(0.0)
+
+    def _px_m_x_en_y(self, y_ref: float) -> float:
+        """Pixeles por metro lateral, en la pantalla de referencia, fila y_ref."""
+        return separacion_original(y_ref) / _ANCHO_REAL
+
+    def _px_m_h_en_y(self, y_ref: float) -> float:
+        """Pixeles por metro de altura, en la pantalla de referencia."""
+        return k_altura_original(self._z_original(y_ref))
 
     # ------------------------------------------------------------------
     def y_de_z(self, z: float) -> int:
-        t = max(-0.25, min(1.35, self._t_original(z)))
+        """Fila en la ventana para la profundidad z (z=0 en la red)."""
+        y_ref = y_suelo_original(z)
+        t = (y_ref - _Y_FAR) / (_Y_NEAR - _Y_FAR)
+        t = max(-0.25, min(1.35, t))
         return int(self.y_far + (self.y_near - self.y_far) * t)
 
     def z_de_y(self, y: float) -> float:
+        """Profundidad z para la fila y de la ventana."""
         t = (y - self.y_far) / max(1, self.y_near - self.y_far)
         t = max(-0.25, min(1.35, t))
-        y_orig = _Y_FAR + t * (_Y_NEAR - _Y_FAR)
-        return _U_RED - _C_VERT / (y_orig - _Y_HORIZONTE)
+        y_ref = _Y_FAR + t * (_Y_NEAR - _Y_FAR)
+        return z_de_y_original(y_ref)
 
     def escala_x(self, z: float) -> float:
-        """Pixeles por metro en horizontal a esa profundidad.
+        """Pixeles por metro LATERAL a la profundidad z, en la ventana.
 
-        Escala lineal comprimida, no la perspectiva: es lo que hace que el
-        original se vea aplastado y lo que hacia que el clon se viera
-        estirado.
+        Esta es la escala de los laterales medidos: lineal con la fila. NO es
+        la del pinhole, y esa diferencia (15.5% medido contra 23.9% que
+        pediria la vertical) es real, no un error de ajuste.
         """
-        rel = (_PX_M_RED + _PX_M_PEND * z) / _PX_M_RED
-        return self.sem_red / _SEM_M * rel
+        y_ref = y_suelo_original(z)
+        px_m_ref = self._px_m_x_en_y(y_ref)
+        return px_m_ref * self.w / _REF_W
 
-    # ------------------------------------------------------------------
+    def px_m_vertical(self, z: float) -> float:
+        """Pixeles por metro de ALTURA a la profundidad z, en la ventana."""
+        y_ref = y_suelo_original(z)
+        return self._px_m_h_en_y(y_ref) * self.w / _REF_W
+
     def proyectar(self, x: float, z: float) -> tuple[int, int, float]:
-        """(sx, sy, escala) para un punto del suelo."""
         sy = self.y_de_z(z)
         e = self.escala_x(z)
         sx = int(self.cx + x * e)
@@ -135,25 +194,10 @@ class Camera:
 
     def proyectar_y(self, x: float, z: float, altura: float
                     ) -> tuple[int, int, float]:
-        """Igual pero con altura en metros (sube en pantalla).
-
-        La altura se escala con la EJE VERTICAL real de la proyeccion, no con
-        la horizontal: como el original tiene 3.8 veces mas px/m en
-        horizontal, usar la horizontal ahi haria que los jugadores fuesen
-        cuatro veces mas altos de lo que son.
-        """
         sx, sy, e = self.proyectar(x, z)
-        px_m_v = self.px_m_vertical(z)
-        px = int(altura * px_m_v)
+        px = int(altura * self.px_m_vertical(z))
         return sx, sy - px, e
 
-    def px_m_vertical(self, z: float) -> float:
-        """Pixeles por metro en el eje de altura, a la profundidad z."""
-        y0 = self._y_original(z)
-        y1 = self._y_original(z - 1.0)
-        return abs(y1 - y0) * (self.y_near - self.y_far) / (_Y_NEAR - _Y_FAR)
-
-    # ------------------------------------------------------------------
     def y_red(self) -> int:
         return self.y_de_z(0.0)
 

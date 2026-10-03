@@ -8,4 +8,6 @@ shots/
 shots_*/
 *.png
 __pycache__/
-*.pyc
+*.pyc*.log
+*.err
+smoke.png

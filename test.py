@@ -99,7 +99,14 @@ check('cesped: rebota MAS bajo que dura',
       g.bounce_height < h.bounce_height,
       f'grass {g.bounce_height} vs hard {h.bounce_height}')
 check('cesped: rebote menor que dura', g.restitution < h.restitution)
-check('tierra: pierde VELOCIDAD al rebotar', c_.friction > h.friction,
+# OJO: la comprobacion estaba INVERTIDA. En ball.py el rebote hace
+# b.vx *= s.friction, o sea que un valor de friction MAS ALTO conserva MAS
+# velocidad. Para que la tierra pierda mas (que es lo que dice el manual
+# europeo: "la velocidad al rebotar se reduce... maspronounced en tierra")
+# su friction tiene que ser MAS BAJO. Los valores antigos eran 0.90 la tierra
+# contra 0.86 la dura, o sea que la tierra perdia MENOS: al reves de lo que
+# mandaba el manual y al reves de lo que el propio nombre del test decia.
+check('tierra: pierde VELOCIDAD al rebotar', c_.friction < h.friction,
       f'clay {c_.friction} vs hard {h.friction}')
 check('tierra: velocidad global menor', c_.speed_mul < h.speed_mul)
 check('dura: sin peculiaridades (referencia 1.0)', h.speed_mul == 1.00)

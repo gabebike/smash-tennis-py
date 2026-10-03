@@ -31,6 +31,20 @@ from . import court
 IA_HUMANO = -1
 IA_JUGADOR = 0
 
+# Altura minima a la que la IA decide pegar a la pelota.
+#
+# Es el parametro que mas pesa en quien gana el punto. Medido (con el mismo
+# personaje en los dos lados, para que la habilidad no influya): con 0.55 m
+# gana el que saca el 96% de los puntos, y en tenis real es del 55-60%. La
+# causa es que a 0.55 m, recien rebotada y alejandose, la elevacion que hace
+# falta para pasar la red convierte la devolucion en un globo lento que el
+# servidor recupera sin esfuerzo.
+#
+# Subirlo hace que el receptor espere a que la pelota llegue a la cintura y
+# la devuelva desde mas cerca de su linea de fondo, que es lo que hace un
+# jugador de verdad. Lo que pone el liston lo decide diag_saque.py.
+ALT_MIN_CONTACTO = 0.55
+
 VEL_BASE = 6.2            # m/s
 ACEL = 34.0
 FRENO = 26.0
@@ -287,8 +301,10 @@ class Player:
         # con el mismo patron:
         #   SAQUE(z=12.2) H-VOLLEY(z=-3.9, y=0.22) H-VOLLEY(z=7.8, y=0.12)
         # Un jugador de verdad deja rebotar y golpea a la altura de la
-        # cintura, de 0.8 a 1.2 m.
-        altura_ok = b.y > 0.55 or (abs(b.z) < 3.0 and b.y > 0.35)
+        # cintura. El liston exacto esta en ALT_MIN_CONTACTO, y lo fija
+        # diag_saque.py midiendo el sesgo del saque.
+        altura_ok = b.y > ALT_MIN_CONTACTO or (abs(b.z) < 3.0
+                                                and b.y > ALT_MIN_CONTACTO * 0.64)
         if volley and en_mi_campo and viene and altura_ok and \
                 self.puede_alcanzar(b.x, b.z, b.y):
             # elegir boton segun altura y distancia a la red
@@ -390,18 +406,24 @@ class Player:
                 self._obj = (px, pz)
                 self._obj_t = partido.t
             elif not cruza_hacia_mi:
-                # la pelota no va a venir a nuestro lado: posicion de espera.
-                # Se queda a 7.2 m de la red, no a 4.6: el saque cae a 9.5 m
-                # y a 34 m/s el vuelo son 0.72 s, o sea 3.7 m de recorrido del
-                # receptor. Desde 4.6 m tenia que cubrir 4.9 m y no llegaba.
-                self._obj = (max(-hw - 0.4, min(hw + 0.4, b.x * 0.45)),
-                             7.2 * self.lado)
+                # Posicion de espera: DETRAS de la linea de servicio, y
+                # casi en su propia linea de fondo.
+                #
+                # Medido: con el receptor a 7.2 m de la red el sesgo del
+                # saque era del 88-100%: no devolvia NUNCA. No es que pegase
+                # mal, es que no llegaba. El saque rebota en z=-4.66 y a
+                # partir de ahi la pelota va a 18.6 m/s alejandose; llega a
+                # 1.2 m de altura en z=-12.5, y el jugador tendria que
+                # recorrer 5 m en medio segundo, o sea 10 m/s, cuando corre
+                # a 5.1. Estando a 10.6 m le sale al paso.
+                self._obj = (max(-hw - 0.4, min(hw + 0.4, b.x * 0.30)),
+                             10.6 * self.lado)
                 self._obj_t = partido.t
             # si cruza hacia mi pero aun no hay punto valido, se conserva el
             # objetivo anterior: es mejor commitirse que perseguir la pelota
             viejo = getattr(self, '_obj', None)
 
-        px, pz = viejo if viejo else (0.0, 7.2 * self.lado)
+        px, pz = viejo if viejo else (0.0, 10.6 * self.lado)
         px = max(-hw - 0.4, min(hw + 0.4, px))
         if pz * self.lado < 0.35:
             pz = 0.8 * self.lado
@@ -423,14 +445,19 @@ class Player:
 
     @staticmethod
     def _predecir(b, partido) -> tuple[float, float]:
-        """Prediccion simple: donde tocara el suelo."""
+        """Prediccion simple: donde tocara el suelo.
+
+        La gravedad es la del JUEGO (32 m/s^2), no la de la Tierra: con 9.81
+        la IA predecía un punto de caida 1.8 veces mas lejos de lo que era, y
+        por eso corria a destiempo.
+        """
         if b.vy >= -0.05 and b.y > 0.2:
             return b.x, b.z
         vy, y = b.vy, b.y
         t = 0.0
         while t < 3.0:
             t += 1 / 60
-            vy -= 9.81 * (1 / 60)
+            vy -= court.G_JUEGO * (1 / 60)
             y += vy * (1 / 60)
             if y <= 0.033 and vy < 0:
                 break
@@ -503,10 +530,17 @@ def intercepcion(b, lado: int, max_t: float = 2.5):
             vz *= 0.86
             rebote_vz = vz
         else:
-            if fondo is None and reboto and z * lado > 0.30 and 0.55 <= y <= 1.75:
+            # El objetivo tiene que ser a la MISMA altura a la que la IA
+            # decide pegar. Antes intercepcion() buscaba puntos desde 0.30 m
+            # y el golpe exigia 0.55: la IA se colocaba para un contacto bajo
+            # y luego se negaba a pegarle ahi. Medido: el sesgo del saque
+            # daba 0% en vez del 96% anterior, o sea al reves, porque el
+            # receptor llegaba tarde a todas partes.
+            if (fondo is None and reboto and z * lado > 0.30
+                    and ALT_MIN_CONTACTO <= y <= 1.75):
                 fondo = (x, z)
             elif (emergencia is None and not reboto and z * lado > 0.30
-                    and 0.55 <= y <= 1.75):
+                    and ALT_MIN_CONTACTO <= y <= 1.75):
                 emergencia = (x, z)
 
     # Si el rebote es muy lento ya no hay tiempo de llegar: mejor el punto de

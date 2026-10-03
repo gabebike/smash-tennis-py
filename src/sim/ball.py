@@ -6,9 +6,17 @@ restitucion + friccion de Coulomb + conservacion de spin.
 
 Coordenadas: x lateral, z profundidad, y altura. Ver court.py.
 
-Las constantes de superficie vienen del manual europeo; se afinaran con
-el punto de referencia (rama git 'ref-v0.0.1') cuando se repruebe con la
-opcion 1.
+LA GRAVEDAD NO ES LA DE LA TIERRA
+=================================
+G = 32.0 m/s^2, no 9.81. Viene del prototipo, cuya pelota funciona bien. Lo
+que se traslado es la razon g*L/v^2 = 1.116, y con la velocidad medida en el
+original (26.1 m/s) eso da 32. Con 9.81 la pelota sale casi plana y anyade
+globos; con 32 cae como en el prototipo. Ver court.py y shots.py.
+
+La restitucion tambien es la del prototipo: 0.60, no 0.80.
+
+Lo que NO se traslado del prototipo: el drag y el Magnus siguen, que son lo
+correcto para tenis y el prototipo no los tiene.
 """
 
 from __future__ import annotations
@@ -16,12 +24,25 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from .court import Surface, SURFACES
+from .court import Surface, SURFACES, G_JUEGO, G_TIERRA
 
-G = 9.81
+G = G_JUEGO               # 32.0 m/s^2, del prototipo (ver court.py)
 BALL_R = 0.033          # m, radio de pelota de tenis
 AIR_RHO = 1.225
-CD = 0.55               # drag cuadratico
+CD = 0.08               # drag cuadratico
+# Cd = 0.55 es el valor real de una pelota de tenis, y con el da 13.4 m/s^2 de
+# frenada a 26 m/s: la pelota salia a 26.3 m/s y veinte frames despues iba a
+# 22.0, un 17% en un tercio de segundo. El original NO puede tener ese drag: se
+# le midieron 72 m/s en vuelo, y a 72 m/s con Cd=0.55 la frenada serian de
+# 103 m/s^2, diez veces la gravedad. El prototipo tampoco tiene drag.
+#
+# Barrido de Cd con el metodo del original (regresion de 11 frames), contra la
+# mediana medida en el original de 26.09 m/s (barrido_drag.py):
+#     Cd    0.55   0.30   0.15   0.08   0.04   0.00
+#     med   21.07  23.38  23.94  24.64  24.48  22.88
+# El que mas se acerca es 0.08. Ojo: es una DECISION, no una medida directa: con
+# 20 tramos de vuelo en las capturas no hay muestra para medir la perdida.
+# Lo que si es medida es que 72 m/s descarta el drag realista.
 AREA = math.pi * BALL_R ** 2
 MASS = 0.058
 K_MAG = 0.0022          # factor Magnus (topspin -> cae mas)

@@ -38,6 +38,7 @@ class Estado(Enum):
 class Equipo:
     jugadores: list[Player] = field(default_factory=list)
     puntos_set: int = 0
+    juegos: int = 0
 
 
 class Partido:
@@ -69,6 +70,7 @@ class Partido:
         self.primer_saque = True
         self.faults = 0
         self.estado = Estado.ESPERA_SAQUE
+        self.rally = 1.0          # rampa de velocidad, se resetea en cada punto
         self.t = 0.0
         self.ball = BallSim(self.surface)
         self.ref = referee.Referee(dobles)
@@ -165,6 +167,7 @@ class Partido:
         for p in self.jugadores:
             p.en_saque = False
             p._serve_ready = 0      # reiniciar la espera del saque
+        self.rally = 1.0             # la rampa de velocidad es por punto
         self.estado = Estado.ESPERA_SAQUE
 
     def lanzar_toss(self, jugador: Player):
@@ -179,7 +182,14 @@ class Partido:
         b.y = BALL_R
         b.z = jugador.z
         b.vx = b.vy = b.vz = 0.0
-        b.vy = 7.48           # apex a 2.85 m, como un saque de verdad
+        # velocidad de lanzamiento para que el apex sea el del saque, 2.85 m.
+        #
+        # ESTA MAGNITUD ESTABA FIJA EN 7.48, que es sqrt(2*9.81*2.85): la
+        # velocidad correcta para la gravedad de la Tierra. Con la gravedad del
+        # juego (32 m/s^2) el mismo 7.48 da un apex de 0.87 m, el saque se
+        # contactaba a 0.81 m en vez de 2.85 y se iba de fondo: medido, el 70%
+        # de los puntos acababan en el primer golpe, todos saques.
+        b.vy = math.sqrt(2.0 * court.G_JUEGO * 2.85)
         b.alive = True
         b.bounces = 0
         b.crossed_net = False
@@ -250,7 +260,20 @@ class Partido:
         sp = sh.speed * fuerza * self.surface.speed_mul * potencia_extra
         if b.speed() > 34:
             sp *= 0.82          # si venia muy rapido, sale mas lento
-        la = math.radians(sh.launch_deg)
+
+        # --- ELEVACION: velocidad vertical, no angulo
+        #
+        # El prototipo fija una vz ABSOLUTA por tipo de golpe (3.5 px/frame al
+        # primer golpe, 5.5 en los de fondo), no un angulo. Aqui igual: sh.vz
+        # es esa vz en m/s y el angulo sale de atan2(vz, velocidad horizontal).
+        #
+        # Con g del juego (32 m/s^2) y vz de 14.5 m/s, el golpe de fondo sale a
+        # unos 28 grados y recorre 18 m. Con g de la Tierra (9.81) el mismo
+        # angulo recorre 53 m: se va siempre de largo, y por eso los angulos
+        # viejos eran de 3-7 grados, que es una pelota plana que se queda a
+        # medio campo.
+        vz_salida = sh.vz
+        la = math.atan2(vz_salida, max(4.0, sp))
 
 # --- levantar el golpe si el jugador esta cerca de la red.
         #
@@ -281,29 +304,54 @@ class Partido:
         # rebote ese termino se come 1.05 m/s. Calcularlo como un angulo
         # daba 18.9 grados, quedaban 13.7 efectivos, y la pelota pasaba a
         # 0.837 m cuando la red ahi esta a 0.917: rozaba siempre.
+        # OJO: la elevacion para pasar la red y el limite de velocidad son dos
+        # reglas DISTINTAS y no se pueden anular juntas con el mismo
+        # "si estas detras de la linea de fondo no hago nada".
+        #
+        # Antes, cuando d_red >= BASELINE_HALF seponia d_red = 99 y eso
+        # apagaba las dos. Medido: el jugador del lado lejano acababa
+        # golpeando desde z=-12.2 (detras de SU linea de fondo), ahi no se
+        # levantaba nada y su golpe se iba contra la red TODAS las veces:
+        # ganaba el equipo 0 el 95-98% de los puntos. El jugador de cerca
+        # golpeaba desde z=+10, donde si se aplicaba, y nunca fallaba.
+        #
+        #   elevacion: siempre que haga falta, este donde este el jugador.
+        #              Un golpe desde detras de la linea necesita MAS
+        #              elevacion, no menos.
+        #   velocidad: si y solo si estas dentro de la pista. Desde detras de
+        #              la linea de fondo se puede pegar fuerte.
         d_red = abs(b.z)
         vy_in = b.vy
-        if d_red >= court.BASELINE_HALF or sp <= 1.0:
-            d_red = 99.0                      # sin limite que aplicar
+        dentro = d_red < court.BASELINE_HALF
+        g_ef = court.G_JUEGO
         for _vuelta in range(3):
-            if d_red < 12.0:
+            if sp > 1.0:
                 vh = max(4.0, sp * math.cos(la))
-                # d_real puede ser 0 si la pelota esta justo en el plano de
+                # d_red puede ser 0 si la pelota esta justo en el plano de
                 # la red: sin este minimo el tiempo a la red sale 0 y hay
                 # division por cero (la IA golpea ahi).
-                d_t = max(0.35, d_red)
+                d_t = max(0.35, min(d_red, 20.0))
                 t_red = d_t / vh
-                x_red = b.x + ux * d_t
+                # La x hay que proyectarla en el sentido de marcha: hacia +z
+                # suma, hacia -z resta. Antes se sumaba siempre.
+                x_red = b.x + ux * d_t * (1.0 if uz >= 0 else -1.0)
+                # Gravedad EFECTIVA: el topspin (Magnus) anade caida. Con 40
+                # rad/s y 24 m/s de avance son 2.1 m/s^2 extra, o sea un 21% mas
+                # de caida, y el margen de 28 cm no lo cubria. Medido: el
+                # golpe del lado lejano desde z=-12 m llegaba a la red a
+                # 0.48-0.79 m cuando el calculo predecía 1.06.
+                spin_ef = abs(sh.spin * (1.0 + 0.45 * (jugador.ch.spin - 0.85)))
+                g_ef = court.G_JUEGO + 0.0022 * spin_ef * vh
                 # velocidad vertical necesaria para pasar por encima
                 vy_nec = ((court.net_top_at(x_red) + 0.28 - b.y) / t_red
-                          + 0.5 * 9.81 * t_red)
+                          + 0.5 * g_ef * t_red)
                 vy_fin = vy_nec - vy_in * 0.18
                 if vy_fin > 0:
                     # tope de 50 grados: sin el, una pelota pegada a la
                     # cinta a 0.3 m de altura pide 58 grados de elevacion
                     # y sale un globo que cae en el mismo sitio
                     la = max(la, math.asin(min(0.77, vy_fin / sp)))
-            if d_red < 99.0:
+            if dentro:
                 # Espacio DISPONIBLE = hasta la linea de fondo DEL LADO
                 # CONTRARIO, no hasta la del propio. El fallo era
                 # "BASELINE_HALF - d_red": desde 5 m de la red eso da 6.9 m
@@ -317,9 +365,18 @@ class Partido:
                 v_h = sp * math.cos(la)
                 v_y = sp * math.sin(la) + vy_in * 0.18
                 alcance = v_h * (v_y + math.sqrt(
-                    max(0.0, v_y * v_y + 2 * 9.81 * max(0.05, b.y)))) / 9.81
+                    max(0.0, v_y * v_y + 2 * g_ef * max(0.05, b.y)))) / g_ef
                 if alcance > espacio > 0.5:
                     sp *= math.sqrt(espacio / max(0.1, alcance))
+
+        # --- RAMPA DE VELOCIDAD DE RALLY (del prototipo)
+        #
+        # El prototipo sube la velocidad en cada golpe: de 11 a 15 px/frame con
+        # +0.5 por golpe, o sea +4.5% por golpe con tope. Eso es lo que hace
+        # que un rally largo se estire en vez de quedarse en un intercambio
+        # plano de golpes identicos. Aqui +3.5% por golpe con tope en 1.30.
+        self.rally = min(1.30, self.rally * 1.035)
+        sp *= self.rally
 
         b.vx = ux * sp * math.cos(la)
         b.vz = uz * sp * math.cos(la)
@@ -428,15 +485,39 @@ class Partido:
 
     # ------------------------------------------------------------------
     def _siguiente_tras_punto(self):
+        # El saque NO cambia en cada punto: en tenis alterna entre los dos
+        # equipos al ganar un JUEGO.
+        #
+        # Antes estaba "self.serve_index += 2 ... %= len(self.jugadores)".
+        # En individual len(jugadores) == 2, asi que (i + 2) % 2 == i: el
+        # indice NUNCA cambiaba y el mismo jugador sacaba el partido entero.
+        # Medido: con el mismo personaje en los dos lados ganaba el que
+        # saca el 96% de los puntos, y parte de eso no era ventaja del
+        # saque sino que un equipo se pasaba el partido sirviendo.
+        # Ademas el splice estaba dentro de un for sobre equipos, asi que
+        # con los dos equipos en 4 puntos el splice se ejecutaba dos veces.
+        fin_de_juego = False
         for e in self.equipos:
             if e.puntos_set >= 4:
                 e.puntos_set = 0
+                e.juegos += 1
+                fin_de_juego = True
+        if fin_de_juego:
+            self._alternar_saque()
         self.faults = 0
-        # el saque alterna por equipo
-        self.serve_index += 2 if not self.dobles else 2
-        self.serve_index %= len(self.jugadores)
         self.preparar_saque()
         self.estado = Estado.ESPERA_SAQUE
+
+    # ------------------------------------------------------------------
+    def _alternar_saque(self):
+        """Siguiente servidor: el del equipo contrario.
+
+        En individual (2 jugadores) pasa de 0 a 1 y al reves. En dobles son
+        4 jugadores y los dos del mismo equipo sirven, asi que el paso es 2.
+        """
+        n = len(self.jugadores)
+        paso = 2 if self.dobles else 1
+        self.serve_index = (self.serve_index + paso) % n
 
     # ------------------------------------------------------------------
     def marcador(self) -> str:
