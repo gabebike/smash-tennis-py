@@ -112,6 +112,8 @@ def main():
 
     # --- pintar un fotograma de verdad
     pantalla.fill((36, 74, 52))
+    cam.sigue_pelota(p.ball.ball.x, p.ball.ball.z)
+    print('  paneo de la camara: x=%.2f  y=%.2f  (referencia 256x224)' % (cam.pan_x, cam.pan_y))
     sprites.dibujar_pista(pantalla, cam, p.court_def['key'],
                           p.surface.name, p.ball.ball, True)
     sx, sy, _ = cam.proyectar(p.ball.ball.x, p.ball.ball.z)

@@ -116,6 +116,27 @@ def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
         sx, sy, _e = cam.proyectar(x, z)
         return (int(sx), int(sy))
 
+    # ---------- 0. EL EXTERIOR DE LA PISTA
+    #
+    # MEDIDO en el emulador, porque la camara panea y al hacerlo se ve lo que
+    # hay fuera del recuadro (frame f2760: la pista sube a y=26 y debajo del
+    # fondo aparece una franja marron). Por eso hay que pintar las dos bandas:
+    #
+    #     por encima del fondo lejano   azul casi negro
+    #     por debajo del fondo cercano   marron (165,99,66)
+    #
+    # En el frame centrado tambien se ven, solo que menos. Antes el clon
+    # llenaba la pantalla de un color plano y no los tenia.
+    ARRIBA = (14, 22, 58)
+    ABAJO = (165, 99, 66)
+    y_far = cam.y_de_z(-BH)
+    y_near = cam.y_de_z(BH)
+    if y_far > 0:
+        pygame.draw.rect(screen, ARRIBA, (0, 0, cam.w, y_far))
+    if y_near < cam.h:
+        pygame.draw.rect(screen, ABAJO, (0, max(0, y_near), cam.w,
+                                         cam.h - max(0, y_near)))
+
     # grosor de linea proporcional a la ventana (2 px en el original)
     ref = max(1.0, (cam.y_near - cam.y_far) / 158.0)
     lw = max(1, round(2.0 * ref))

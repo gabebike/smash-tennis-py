@@ -115,6 +115,12 @@ class Camera:
         # 22.3% de margen arriba, y ahi caben los 36 px del jugador que esta
         # detras de la linea de fondo. Con 0.208 el sprite se cortaba por la
         # cabeza en ventanas altas.
+        #
+        # PANEO: ver la seccion "LA CAMARA PANORAMICA" mas abajo. pan_x y
+        # pan_y estan en PIXELES DE REFERENCIA (pantalla de 256x224), que es
+        # como se han medido.
+        self.pan_x = 0.0
+        self.pan_y = 0.0
         self.w = w
         self.h = h
         self.margen_sup = margen_sup
@@ -130,9 +136,76 @@ class Camera:
         self.y_near = int(self.h * (1.0 - self.margen_inf))
         # la escala de referencia que lleva de la pantalla de 224 a esta ventana
         self.ref_scale = (self.y_near - self.y_far) / (_Y_NEAR - _Y_FAR)
+        # factor para pasar de los pixeles de referencia (256x224) a esta ventana
+        self.pan_scale = self.w / _REF_W
         # semiancho de las lineas de SIMPLES en pixeles, con la escala buena
         sem_red_m = court.SINGLES_HALF_W
         self.sem_red = sem_red_m * self._px_m_x_en_y(self._y_de_z0()) * self.w / _REF_W
+
+    # ------------------------------------------------------------------
+    # LA CAMARA PANORAMICA
+    # ------------------------------------------------------------------
+    # MEDIDO, no inventado. Sobre las 1801 capturas consecutivas del emulador
+    # (K:\Documents\Mesen2\LuaScriptData\captura) y las 261 de "ambos":
+    #
+    #     alto de la pista     158 px, recorrido 0.0   -> NO hay zoom
+    #     fondo lejano         y=48 normally, llega a y=21
+    #     fondo cercano        y=206 normally, llega a y=184
+    #     centro de la pista   x=127.5 normally, llega a x=113 y x=141
+    #
+    # O sea un paneo de 28 px en vertical (-26..+2) y 28 px en lateral
+    # (-14..+14), y el 33-44% de los frames lo tienen. Al panear, la pista
+    # sube y por debajo del fondo de pista aparece el cesped de fuera
+    # (marron 165,99,66), que es lo que se ve en el frame f2760.
+    #
+    # Todo esto estaba en las capturas desde el principio y yo no lo vi porque
+    # medi con MEDIANAS: la mediana da el caso "palo al centro" y el paneo se
+    # escondia en los minimos (camara_mueve.py ya reportaba min 26 y min 184 y
+    # yo lolei como ruido).
+    PAN_X_MIN, PAN_X_MAX = -14.0, 14.0
+    PAN_Y_MIN, PAN_Y_MAX = -26.0, 2.0
+
+    def set_pan(self, dx: float, dy: float):
+        """Paneo en pixeles de REFERENCIA (256x224), acotado a lo medido."""
+        self.pan_x = max(self.PAN_X_MIN, min(self.PAN_X_MAX, float(dx)))
+        self.pan_y = max(self.PAN_Y_MIN, min(self.PAN_Y_MAX, float(dy)))
+
+    def _pan_px(self) -> tuple[int, int]:
+        return (int(round(self.pan_x * self.pan_scale)),
+                int(round(self.pan_y * self.pan_scale)))
+
+    def sigue_pelota(self, bx: float, bz: float):
+        """Mueve la camara para que la pelota quede en el encuadre.
+
+        El original persigue la pelota, pero no la centra: la camara solo se
+        mueve cuando la pelota se sale de una zona central. Medido: la
+        correlacion entre el desplazamiento de la camara y la posicion en
+        pantalla de la pelota es de -0.4 a -0.6 (se mueven al reves porque el
+        juego mantiene la pelota quieta y mueve el mundo), y hay una zona
+        muerta grande: el 56-67% de los frames tienen la camara centrada.
+
+        Aqui se replica con zona muerta: si la pelota esta dentro del recuadro
+        central no se mueve nada; si sale, se mueve justo lo necesario para
+        devolverla al borde de la zona, con suavizado.
+        """
+        sx, sy, _e = self.proyectar(bx, bz)
+        zona_x = int(self.rect[2] * 0.34)
+        zona_y = int(self.rect[3] * 0.22)
+        objetivo_x = 0.0
+        objetivo_y = 0.0
+        if sx < self.cx - zona_x:
+            objetivo_x = (self.cx - zona_x - sx) / self.pan_scale
+        elif sx > self.cx + zona_x:
+            objetivo_x = (self.cx + zona_x - sx) / self.pan_scale
+        if sy < int(self.h * 0.16):
+            objetivo_y = (int(self.h * 0.16) - sy) / self.pan_scale
+        elif sy > int(self.h * 0.86):
+            objetivo_y = (int(self.h * 0.86) - sy) / self.pan_scale
+        # suavizado: la camara no salta, persigue
+        self.pan_x += (objetivo_x - self.pan_x) * 0.12
+        self.pan_y += (objetivo_y - self.pan_y) * 0.12
+        self.set_pan(self.pan_x, self.pan_y)
+        return self.pan_x, self.pan_y
 
     # ------------------------------------------------------------------
     @staticmethod
@@ -161,10 +234,13 @@ class Camera:
         y_ref = y_suelo_original(z)
         t = (y_ref - _Y_FAR) / (_Y_NEAR - _Y_FAR)
         t = max(-0.25, min(1.35, t))
-        return int(self.y_far + (self.y_near - self.y_far) * t)
+        _px, py = self._pan_px()
+        return int(self.y_far + (self.y_near - self.y_far) * t) + py
 
     def z_de_y(self, y: float) -> float:
         """Profundidad z para la fila y de la ventana."""
+        _px, py = self._pan_px()
+        y = y - py
         t = (y - self.y_far) / max(1, self.y_near - self.y_far)
         t = max(-0.25, min(1.35, t))
         y_ref = _Y_FAR + t * (_Y_NEAR - _Y_FAR)
@@ -189,7 +265,8 @@ class Camera:
     def proyectar(self, x: float, z: float) -> tuple[int, int, float]:
         sy = self.y_de_z(z)
         e = self.escala_x(z)
-        sx = int(self.cx + x * e)
+        px, _py = self._pan_px()
+        sx = int(self.cx + x * e) + px
         return sx, sy, e
 
     def proyectar_y(self, x: float, z: float, altura: float

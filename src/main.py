@@ -88,6 +88,12 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
     # --- pintar
     screen.fill(FONDO.get(p.court_def['backdrop'], (36, 74, 52)))
     cam.calc()
+    # LA CAMARA PANORAMICA. Persigue la pelota con zona muerta, en los limites
+    # medidos sobre las 1801 capturas del emulador: paneo de 28 px en vertical
+    # (-26..+2) y 28 px en lateral (-14..+14), SIN zoom (el alto de la pista es
+    # 158 px constantes). Al panear se ve el cesped de fuera, y eso lo pinta
+    # dibujar_pista().
+    cam.sigue_pelota(p.ball.ball.x, p.ball.ball.z)
     cx, cy = cam.cx, cam.y_near
     sprites.dibujar_pista(screen, cam, p.court_def['key'],
                           p.surface.name, p.ball.ball, True)
