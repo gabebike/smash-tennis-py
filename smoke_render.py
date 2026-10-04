@@ -132,7 +132,7 @@ def main():
         pantalla.blit(sp, (sx - sp.get_width() // 2, sy - sp.get_height()))
     b = p.ball.ball
     sx, sy, _e = cam.proyectar_y(b.x, b.z, b.y)
-    esc = max(1, int(round(2 * BALL_R * 2.55 * cam.px_m_vertical(b.z))))
+    esc = max(1, int(round(2 * BALL_R * 1.53 * cam.px_m_vertical(b.z))))
     pantalla.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
 
     salida = Path(__file__).parent / 'smoke.png'

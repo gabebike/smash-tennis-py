@@ -142,15 +142,20 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
 
     # pelota
     #
-    # Se dibuja unas 2.55 VECES su tamano real: el multiplicador era 3.0
-    # y queda un 15% mas grande de lo pedido (3.0 * 0.85 = 2.55).
-    # Medido en el
-    # original: el blob amarillo ocupa de 3 a 7 px, y con 23.4 px/m eso son
-    # de 0.13 a 0.30 m de ancho, cuando una pelota de tenis real mide
-    # 0.067 m. A tamano real aqui quedaria en 2 px y no se veria.
+    # MULTIPLICADOR DE TAMANO: 1.53 veces su diametro real.
+    #
+    # El valor inicial era 3.0. Se ha ido bajando a pedimento:
+    #     3.00  ->  un 15% mas chica  ->  2.55  (3.00 * 0.85)
+    #     2.55  ->  un 40% mas chica  ->  1.53  (2.55 * 0.60)
+    # O sea un 49% mas pequena que al principio, contando las dos reducciones.
+    #
+    # Medido en el original: el blob amarillo ocupa de 3 a 7 px en la pantalla
+    # de 256x224, y con 16.4 px/m de altura eso son de 0.18 a 0.43 m, cuando
+    # una pelota de tenis real mide 0.067 m. A tamano real aqui quedaria en un
+    # pixel y no se veria, asi que el multiplicador no es 1.
     b = p.ball.ball
     sx, sy, _e = cam.proyectar_y(b.x, b.z, b.y)
-    esc = max(1, int(round(2 * BALL_R * 2.55 * cam.px_m_vertical(b.z))))
+    esc = max(1, int(round(2 * BALL_R * 1.53 * cam.px_m_vertical(b.z))))
     screen.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
 
     hud.dibujar(screen, p, fuente)
