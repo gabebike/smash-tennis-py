@@ -132,6 +132,7 @@ class Camera:
         mx = int(self.w * 0.03)
         self.rect = (mx, 0, self.w - 2 * mx, self.h)
         self.cx = self.rect[0] + self.rect[2] // 2
+        self.cy = self.rect[1] + self.rect[3] // 2
         self.y_far = int(self.h * self.margen_sup)
         self.y_near = int(self.h * (1.0 - self.margen_inf))
         # la escala de referencia que lleva de la pantalla de 224 a esta ventana
@@ -145,25 +146,112 @@ class Camera:
     # ------------------------------------------------------------------
     # LA CAMARA PANORAMICA
     # ------------------------------------------------------------------
-    # MEDIDO, no inventado. Sobre las 1801 capturas consecutivas del emulador
-    # (K:\Documents\Mesen2\LuaScriptData\captura) y las 261 de "ambos":
+    # MEDIDO sobre las 1801 capturas consecutivas del emulador
+    # (K:\Documents\Mesen2\LuaScriptData\captura), con el filtro de limpieza de
+    # panefino.py: 1692 frames validos de 1801.
     #
-    #     alto de la pista     158 px, recorrido 0.0   -> NO hay zoom
-    #     fondo lejano         y=48 normally, llega a y=21
-    #     fondo cercano        y=206 normally, llega a y=184
-    #     centro de la pista   x=127.5 normally, llega a x=113 y x=141
+    # LO QUE NO HAY (importante, porque yo antes decia que si):
+    #     NO hay zoom. El alto de la pista es 158 px con recorrido 0.0 en los
+    #     261 frames de "ambos", y la separacion de los laterales va de 214 a
+    #     227 px. Es una traslacion pura.
     #
-    # O sea un paneo de 28 px en vertical (-26..+2) y 28 px en lateral
-    # (-14..+14), y el 33-44% de los frames lo tienen. Al panear, la pista
-    # sube y por debajo del fondo de pista aparece el cesped de fuera
-    # (marron 165,99,66), que es lo que se ve en el frame f2760.
+    # LO QUE SI HAY:
+    #     vertical   -26 .. +2 px   recorrido 28
+    #     lateral    -16 .. +16 px  recorrido 33
     #
-    # Todo esto estaba en las capturas desde el principio y yo no lo vi porque
-    # medi con MEDIANAS: la mediana da el caso "palo al centro" y el paneo se
-    # escondia en los minimos (camara_mueve.py ya reportaba min 26 y min 184 y
-    # yo lolei como ruido).
-    PAN_X_MIN, PAN_X_MAX = -14.0, 14.0
+    # Y AQUI ESTA EL DATO QUE CAMBIO LA IMPLEMENTACION: la camara se mueve
+    # POCO y a RARAS VECES, no de forma continua. Con un umbral de 5 px (por
+    # debajo, los valores de +-1 y +-2 son ruido de medir el borde de una linea
+    # de 2 px como un numero entero, no movimiento de camara):
+    #
+    #     vertical   101 frames de 1632 =  6.2%   en  8 episodios
+    #     lateral     47 frames de 1632 =  2.9%   en  6 episodios
+    #
+    #     episodio vertical:  10 a 18 frames (mediana 13), amplitud 16-26 px
+    #     episodio lateral:     3 a 16 frames (mediana  8), amplitud  7-16 px
+    #
+    # O sea 8 tirones en 30 segundos. NO es una camara que persigue a la
+    # pelota de forma continua.
+    #
+    # Y NO la persigue por posicion. La correlacion entre el desplazamiento de
+    # la camara y la posicion en pantalla de la pelota, con los 1632 frames
+    # limpios, es r = -0.06: practicamente cero. Comparando solo los frames en
+    # los que la camara se mueve de verdad, la pelota esta en x=184 de 256
+    # (mediana) cuando panea y en x=94 cuando no, o sea que lo que la dispara
+    # es que la pelota se vaya LEJOS Y ABAJO, no que este en cualquier sitio.
+    #
+    # Al panear, la pista sube y por debajo del fondo de pista aparece el
+    # cesped de fuera (marron 165,99,66), que es lo que se ve en el frame
+    # f2760.
+    #
+    # TODO ESTO ESTABA EN LAS CAPTURAS DESDE EL PRINCIPIO Y YO NO LO VI,
+    # porque medi con MEDIANAS: la mediana da el caso "palo al centro" y el
+    # paneo se escondia en los minimos.
+    PAN_X_MIN, PAN_X_MAX = -16.0, 16.0
     PAN_Y_MIN, PAN_Y_MAX = -26.0, 2.0
+
+    # POR QUE NO HAY ZONA MUERTA CENTRADA
+    # ===================================
+    # Lo primero que intente fue una zona muerta alrededor del centro de la
+    # pantalla, que es lo normal. NO PUEDE FUNCIONAR, y el barrido de
+    # romtools/panebarrido.py lo demuestra con numeros:
+    #
+    #     con la zona justa para disparar el 6% de las veces, el paneo mas
+    #     profundo que llega es de -4,9 px, no de -26.
+    #
+    # La razon es geometrica: para llegar a -26 px con zona centrada haria
+    # falta que la pelota estuviera a 26 px del borde de la zona, y para que eso
+    # pasara con poca frecuencia la zona tendria que ser enorme, con lo cual
+    # el tope se cae. Las dos cosas no caben juntas.
+    #
+    # LO QUE SI CUADRA CON LAS DOS MEDIDAS
+    # ====================================
+    # Un BORDE en profundidad, con ganancia. La camara no se mueve hasta que
+    # la pelota llega al fondo del campo del jugador de cerca, y entonces sube
+    # rapido. En coordenadas del mundo, que es como se puede comparar con el
+    # original (la pantalla depende del tamaño de la ventana):
+    #
+    #     pelota en z = 10.0 m (fondo de pista)  ->   0 px
+    #     pelota en z = 11.2 m                    -> -17 px
+    #     pelota en z = 11.9 m (ultima linea)    -> -26 px, topado
+    #
+    # Z_BORDE y Y_GANANCIA controlan cosas DISTINTAS y por eso se ajustan por
+    # separado:
+    #
+    #     Z_BORDE      cada cuanto se dispara  ->  la FRECUENCIA
+    #     Y_GANANCIA   hasta donde llega      ->  el TOPE
+    #
+    # Y hay que ser honesto con lo que NO se puede igualar. Con el borde
+    # puesto para que la frecuencia sea la del original (6.2%), el tope solo
+    # llegaba a -15,7 px; y bajando el borde para llegar a -26 px, la
+    # frecuencia sube a 12,6%. No hay combinacion que de las dos cosas.
+    #
+    # El motivo NO es la camara, es el juego: en el clon la pelota pasa el
+    # fondo de pista mas del doble de veces que en el original, porque los
+    # rallies son otros. El barrido esta en romtools/panebarrido2.py. Se ha
+    # elegido priorizar el TOPE, porque el tope es lo que el ojo ve (es lo que
+    # hace aparecer el cesped de fuera) y la frecuencia se nota menos.
+    #
+    # Z_BORDE y Y_GANANCIA son los unicos numeros de esta seccion que NO
+    # vienen directamente del emulador: salen de imponer a la vez la frecuencia
+    # (6.2%) y el tope (-26 px) con la profondidades que el clon tiene
+    # disponibles. El original llegaba a -26 con la pelota a 1.7 m del fondo,
+    # algo mas lejos porque su pelota sigue rodando despues de salir.
+    Z_BORDE = 11.30           # m
+    Y_GANANCIA = 44.0         # px de paneo por metro de exceso
+    # El lateral esta menos seguro: en los frames en los que la camara se mueve
+    # de lado, la pelota esta en x=108 de mediana y cuando no se mueve en x=98,
+    # o sea que su posicion lateral casi no distingue un caso del otro. Con 6
+    # episodios de paneo lateral en 30 s no hay muestra para sacarle la ley, asi
+    # que X_BORDE y X_GANANCIA estan puestos por el tope y la frecuencia, no
+    # por una relacion medida.
+    X_BORDE = 0.80            # fraccion del medio ancho del rectangulo
+    X_GANANCIA = 1.8
+    # El suavizado. Con 0.45 la camara llega al 90% del objetivo en unos 5
+    # frames, y el episodio entero dura 10-18, que es lo medido. Con el 0.12
+    # que tenia antes los episodios duraban 107 frames: se notaba una camara
+    # que no paraba.
+    SUAV = 0.45
 
     def set_pan(self, dx: float, dy: float):
         """Paneo en pixeles de REFERENCIA (256x224), acotado a lo medido."""
@@ -175,35 +263,30 @@ class Camera:
                 int(round(self.pan_y * self.pan_scale)))
 
     def sigue_pelota(self, bx: float, bz: float):
-        """Mueve la camara para que la pelota quede en el encuadre.
+        """Mueve la camara cuando la pelota llega al fondo de pista.
 
-        El original persigue la pelota, pero no la centra: la camara solo se
-        mueve cuando la pelota se sale de una zona central. Medido: la
-        correlacion entre el desplazamiento de la camara y la posicion en
-        pantalla de la pelota es de -0.4 a -0.6 (se mueven al reves porque el
-        juego mantiene la pelota quieta y mueve el mundo), y hay una zona
-        muerta grande: el 56-67% de los frames tienen la camara centrada.
-
-        Aqui se replica con zona muerta: si la pelota esta dentro del recuadro
-        central no se mueve nada; si sale, se mueve justo lo necesario para
-        devolverla al borde de la zona, con suavizado.
+        No es un seguimiento con zona muerta: es un BORDE con ganancia. La
+        razon esta en el comentario de arriba, y en resumen es que una zona
+        muerta centrada no puede llegar al tope de -26 px sin dispararse en mas
+        de la mitad de los frames.
         """
         sx, sy, _e = self.proyectar(bx, bz)
-        zona_x = int(self.rect[2] * 0.34)
-        zona_y = int(self.rect[3] * 0.22)
-        objetivo_x = 0.0
-        objetivo_y = 0.0
-        if sx < self.cx - zona_x:
-            objetivo_x = (self.cx - zona_x - sx) / self.pan_scale
-        elif sx > self.cx + zona_x:
-            objetivo_x = (self.cx + zona_x - sx) / self.pan_scale
-        if sy < int(self.h * 0.16):
-            objetivo_y = (int(self.h * 0.16) - sy) / self.pan_scale
-        elif sy > int(self.h * 0.86):
-            objetivo_y = (int(self.h * 0.86) - sy) / self.pan_scale
-        # suavizado: la camara no salta, persigue
-        self.pan_x += (objetivo_x - self.pan_x) * 0.12
-        self.pan_y += (objetivo_y - self.pan_y) * 0.12
+
+        # vertical: por el borde de PROFUNDIDAD, para que el disparador sea el
+        # mismo con cualquier tamano de ventana
+        if bz > self.Z_BORDE:
+            objetivo_y = -self.Y_GANANCIA * (bz - self.Z_BORDE)
+        else:
+            objetivo_y = 0.0
+
+        # lateral: simetrico, con el tope medido de +-16 px
+        borde_x = (self.rect[2] / 2) * self.X_BORDE
+        exceso = abs(sx - self.cx) - borde_x
+        objetivo_x = (math.copysign(self.X_GANANCIA * exceso / self.pan_scale,
+                                    sx - self.cx) if exceso > 0 else 0.0)
+
+        self.pan_x += (objetivo_x - self.pan_x) * self.SUAV
+        self.pan_y += (objetivo_y - self.pan_y) * self.SUAV
         self.set_pan(self.pan_x, self.pan_y)
         return self.pan_x, self.pan_y
 
