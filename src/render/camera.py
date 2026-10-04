@@ -187,6 +187,36 @@ class Camera:
     # TODO ESTO ESTABA EN LAS CAPTURAS DESDE EL PRINCIPIO Y YO NO LO VI,
     # porque medi con MEDIANAS: la mediana da el caso "palo al centro" y el
     # paneo se escondia en los minimos.
+    #
+    # CONFIRMADO EN EL ESTADO DEL PPU, QUE ES MAS FUERTE QUE VERLO EN UNA
+    # ======================================================================
+    # Todo lo de arriba lo medi yo en las capturas, mirando pixeles. Despues
+    # lei el estado del PPU del propio emulador (emu.getState()) y se confirma
+    # desde dentro del juego:
+    #
+    #     ppu.bgMode = 1                    con el bit 3 activo: HAY MODE 7
+    #     ppu.mode7.matrix = (256, 0, 0, 256)
+    #                                      en 8.8 fijo eso es A=1.0, B=0,
+    #                                      C=0, D=1.0: la IDENTIDAD. Sin zoom
+    #                                      y sin rotacion.
+    #     ppu.mode7.centerX = 128           M7X: NO SE MUEVE NUNCA
+    #     ppu.mode7.centerY = 56            M7Y: NO SE MUEVE NUNCA
+    #
+    # Leidos durante 7200 frames del modo atraccion. Ni centerX ni centerY se
+    # mueven un solo valor. O sea que el paneo NO es una traslacion del centro
+    # de Mode 7, que era lo que yo suponia.
+    #
+    # Y la matriz en la identidad CONFIRMA desde dentro del juego lo que habia
+    # medido en las capturas por otra via: el alto de la pista son 158 px
+    # constantes. Dos medidas independientes que dicen lo mismo.
+    #
+    # La tercera via de traslacion del Mode 7 (el scroll de la capa, que
+    # sustituye al centro cuando M7SEL tiene el bit de H/V-scroll) SI se mueve:
+    # layers[0].vscroll va de 85 a 287. Pero la relacion con los pixeles sale
+    # con R2 = 0.67 y la pendiente cambia de signo entre escenas del modo
+    # atraccion, asi que NO es una ley y no se usa como tal. La ley del
+    # disparador sigue sin estar; lo medido y lo que hay aqui son las
+    # MAGNITUDES y la ausencia de zoom, que es lo que se puede copiar.
     PAN_X_MIN, PAN_X_MAX = -16.0, 16.0
     PAN_Y_MIN, PAN_Y_MAX = -26.0, 2.0
 
