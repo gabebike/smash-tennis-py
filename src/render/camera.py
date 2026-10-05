@@ -61,24 +61,71 @@ import math
 from ..sim import court
 
 # --- vertical: el pinhole ajustado a las cinco lineas ------------------------
+#
+# CORRECCION DE 3 PX, Y EL ERROR DE DONDE VINO
+# ============================================
+# Antes: _Y_HORIZONTE = -611.45, _C_VERT = 81431, _Y_FAR = 50, _Y_NEAR = 208.
+# Ese 50/208 salio de medir las capturas con MEDIANAS, y la mediana cae en el
+# caso "palo al centro"... pero no: cae en un frame que tenia +3 px de paneo, y
+# ese +3 se quedo horneado como si fuera la posicion neutra.
+#
+# Midiendo un frame CONCRETO con paneo 0 (romtools/t00400.png, pista dura) las
+# lineas estan en:
+#
+#     y = 47    fondo lejano
+#     y = 78    linea de servicio lejos
+#     y = 103..118   la banda de la red (15 px, igual que antes)
+#     y = 163   linea de servicio cerca
+#     y = 205   fondo cercano
+#
+# O sea 3 px mas arriba de lo que tenia, de arriba abajo.
+#
+# _Y_HORIZONTE y _C_VERT se vuelven a despejar con los dos extremos nuevos
+# (z = -11.885 -> y = 47, z = +11.885 -> y = 205):
+#
+#     _C_VERT = 158 / (1/99.345 - 1/123.115) = 81344
+#     _Y_HORIZONTE = 47 - 81344/123.115        = -613.8
+#
 _U_RED = 111.23            # m de la camara a la red
-_C_VERT = 81431.0          # px*m
-_Y_HORIZONTE = -611.45     # px
+_C_VERT = 81344.0          # px*m
+_Y_HORIZONTE = -613.8      # px
 
 # las cinco medidas, en px de una pantalla de 224 de alto
 _REF_H = 224
 _REF_W = 256
-_Y_FAR = 50.0              # z = -11.885
-_Y_NEAR = 208.0             # z = +11.885
+_Y_FAR = 47.0              # z = -11.885
+_Y_NEAR = 205.0            # z = +11.885
 
 # --- horizontal: los laterales, medidos como rectas --------------------------
-_SEP_A = 183.46            # separacion(y) = _SEP_A + _SEP_B*y
-_SEP_B = 0.2027
+#
+# Medido fila a fila en el mismo frame con paneo 0, con la separacion de los
+# laterales en cada fila:
+#
+#     y=122..126   207 px       y=158..166   215 px
+#     y=128..136   209 px       y=168..176   217 px
+#     y=138..146   211 px       y=178..186   219 px
+#     y=148..156   213 px       y=188..196   221 px
+#                                  y=198..204   223 px
+#
+# Sale separacion(y) = 181.2 + 0.2078*y, con un residuo de 1 px porque el
+# original cambia de anchura a saltos de 2 px cada 8 filas y no de forma
+# continua. Antes tenia 183.46 + 0.2027*y, que daba 208.6 en y=124 y 224.2 en
+# y=201, o sea entre 1 y 2 px mas ancha de lo real en toda la pista.
+_SEP_A = 181.2             # separacion(y) = _SEP_A + _SEP_B*y
+_SEP_B = 0.2078
 _ANCHO_REAL = 10.97        # m, dobles
+
+# --- el centro: NO esta en el centro de la pantalla ---------------------------
+#
+# El centro medido de la pista es x = 126.5 de 256, exacto en las 43 filas
+# medidas de y=122 a y=204. O sea que la pista esta 1 px a la IZQUIERDA del
+# centro de la pantalla, que esta en 127.5. Antes el clon la ponia en 128, dos
+# px y medio a la derecha, por el margen del 3% que hace el rectangulo.
+_CENTRO_CORR = -1.5
 
 # --- altura: de la banda de la red -------------------------------------------
 _NET_ALTO = 0.914          # m
-_NET_PX = 15.0             # la red ocupa y=105..120
+_NET_PX = 15.0             # la banda ocupa y=103..118
 _K_RED = _NET_PX / _NET_ALTO
 _H_CAM = (_C_VERT / _U_RED) / _K_RED        # 44.6 m
 
@@ -93,7 +140,24 @@ def z_de_y_original(y: float) -> float:
 
 
 def separacion_original(y: float) -> float:
-    return _SEP_A + _SEP_B * y
+    """Separacion de los laterales, en px de la pantalla de referencia.
+
+    MEDIDA, y con un detalle que no se ve mirando una sola fila: la anchura NO
+    crece de forma continua, sino A SALTOS DE 2 PX CADA 10 FILAS. Medido en el
+    frame con paneo 0:
+
+        207 en y = 122..126        215 en y = 158..166
+        209 en y = 128..136        217 en y = 168..176
+        211 en y = 138..146        219 en y = 178..186
+        213 en y = 148..156        221 en y = 188..196
+                                   223 en y = 198..204
+
+    O sea 209 + 2*floor((y - 127) / 10). Cada tramo de 10 filas el lateral es
+    exactamente vertical y luego salta 2 px. Eso hace que el trapecio se lea
+    "más marcado" que con una recta suave, que es como lo tenia el clon antes.
+    La diferencia maxima es de 1 px, pero es un escalon y el ojo lo nota.
+    """
+    return 209.0 + 2.0 * math.floor((y - 127.0) / 10.0)
 
 
 def k_altura_original(z: float) -> float:
@@ -109,8 +173,8 @@ class Camera:
     y_red, ancho_red, rect_pista.
     """
 
-    def __init__(self, w: int, h: int, margen_sup: float = 0.245,
-                 margen_inf: float = 0.067):
+    def __init__(self, w: int, h: int, margen_sup: float = 0.2135,
+                 margen_inf: float = 0.0848):
         # margen_sup: en el original la pista empieza en y=50 de 224, o sea un
         # 22.3% de margen arriba, y ahi caben los 36 px del jugador que esta
         # detras de la linea de fondo. Con 0.208 el sprite se cortaba por la
@@ -132,6 +196,10 @@ class Camera:
         mx = int(self.w * 0.03)
         self.rect = (mx, 0, self.w - 2 * mx, self.h)
         self.cx = self.rect[0] + self.rect[2] // 2
+        # la pista esta 1 px a la izquierda del centro de la pantalla: medido
+        # x = 126.5 exacto en las 43 filas de y=122 a y=204, con el centro de
+        # la pantalla en 127.5
+        self.cx += _CENTRO_CORR * (self.w / _REF_W)
         self.cy = self.rect[1] + self.rect[3] // 2
         self.y_far = int(self.h * self.margen_sup)
         self.y_near = int(self.h * (1.0 - self.margen_inf))
