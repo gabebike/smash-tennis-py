@@ -210,13 +210,48 @@ class Camera:
     # medido en las capturas por otra via: el alto de la pista son 158 px
     # constantes. Dos medidas independientes que dicen lo mismo.
     #
+    # LA QUE SI FUNCIONA: EL SCROLL DE LA CAPA
+    # =========================================
     # La tercera via de traslacion del Mode 7 (el scroll de la capa, que
-    # sustituye al centro cuando M7SEL tiene el bit de H/V-scroll) SI se mueve:
-    # layers[0].vscroll va de 85 a 287. Pero la relacion con los pixeles sale
-    # con R2 = 0.67 y la pendiente cambia de signo entre escenas del modo
-    # atraccion, asi que NO es una ley y no se usa como tal. La ley del
-    # disparador sigue sin estar; lo medido y lo que hay aqui son las
-    # MAGNITUDES y la ausencia de zoom, que es lo que se puede copiar.
+    # sustituye al centro cuando M7SEL tiene el bit de H/V-scroll) SI es la
+    # buena. La ecuacion, medida sobre 937 frames CONSECUTIVOS de una misma
+    # escena (f104-f1040), con una captura por frame:
+    #
+    #     pan_y = 128 - ppu.mode7.vscroll
+    #
+    # La regresion sale en pan = -0,9627 * vscroll + 123,27, y el cero de esa
+    # recta esta en vscroll = 128,05. O sea, exactamente 128 menos el scroll.
+    # UN VALOR DE SCROLL MOUE UN PIXEL, y con el signo invertido.
+    #
+    #     vscroll 110  ->  paneo +19 px    (medido +19.0)
+    #     vscroll 128  ->  paneo   0 px    (medido  0.0)
+    #     vscroll 126  ->  paneo  +2 px    (medido +2.0)
+    #     vscroll 152  ->  paneo -20 px    (medido -20.0)
+    #
+    # R2 = 0,9667 con 0,44 px de error. Y la comprobacion que de verdad
+    # importa, que es la que no la puede dar el azar: ajustada con los
+    # primeros 468 frames y probada con los 469 siguientes, que no se han
+    # usado para nada, el error es de 0,67 px. Se sostiene fuera de muestra.
+    #
+    # POR QUE ANTES SALIO R2 = 0,11 Y AHORA 0,97
+    # ===========================================
+    # Porque antes se mezclaron escenas. En los 2400 frames registrados hay
+    # 1304 frames de partido normal (paneo 0), 486 de otra pista (paneo -47) y
+    # 229 de una tercera (paneo -17). Al meter todo junto, el mejor R2 era
+    # 0,11. Dentro de UNA sola escena sale 0,97. El error no estaba en la
+    # medicion, estaba en mezclar cosas que no tienen que ver. Esto ya me
+    # habia pasado antes con las medianas y no lo habia aprendido.
+    #
+    # EL LATERAL NO
+    # =============
+    # mode7.hscroll explica el lateral con R2 = 0,34 y 1,95 px de error, que no
+    # pasa el filtro. Asi que el paneo lateral viene por otro mecanismo, y no
+    # se ha encontrado.
+    #
+    # LO QUE SIGUE SIN ESTAR
+    # ======================
+    # QUE hace que vscroll cambie. Ahora se sabe que variable mirar, que es
+    # una: ppu.mode7.vscroll. Antes no habia forma de encontrarlo.
     PAN_X_MIN, PAN_X_MAX = -16.0, 16.0
     PAN_Y_MIN, PAN_Y_MAX = -26.0, 2.0
 
