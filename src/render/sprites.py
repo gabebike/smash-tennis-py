@@ -52,6 +52,82 @@ def fondo(surface: Surface, court_key: str, w: int, h: int) -> Surface:
     return surf
 
 
+# --- LA PALETA DE LAS PISTAS, MEDIDA EN EL ORIGINAL -------------------------
+#
+# Antes esta tabla estaba dentro de dibujar_pista, y con dos errores que solo se
+# ven al superponer las imagenes (romtools/paletas.py y romtools/colores.py):
+#
+# 1. 'dura' TENIA DENTRO Y FUERA INTERCAMBIADOS. Medido en los frames de la
+#    carpeta captura (pista verde):
+#        dentro (90, 132, 115)      fuera (173, 140, 115)  <- el de fuera es
+#        MARRON, no verde                                          marron
+#    y la tabla tenia dentro (107,156,132) y fuera (90,132,115): el color de
+#    fuera era el de dentro. La pista quedaba verde donde deberia ser marron.
+#
+# 2. LA PISTA DURA DEL ORIGINAL ES AZUL, no verde. El frame con el que se esta
+#    comparando (m7probe/t00400.png) mide:
+#        dentro (57, 90, 132)       fuera (49, 82, 123)
+#        linea (148, 148, 165)
+#    y la linea NO es blanca, es un gris azulado claro. Con la linea en blanco la
+#    comparacion pixel a pixel daba 0% aunque la geometria estuviese bien.
+#
+#    Esa pista azul es la clave 'night' del clon (backdrop 'noche').
+#
+# LO QUE SIGUE SIN MEDIR
+# =====================
+# Solo dos de las ocho pistas estan medidas: la verde (dura) y la azul (noche).
+# Las otras seis tienen los colores que habia puesto antes, sin comprobar. No
+# se han medido porque no hay capturas de ellas, no porque sean menos
+# importantes.
+# LOS DOS TONOS DE LA PISTA
+# =========================
+# La pista NO es de un solo color. Medido en el frame m7probe/t00400.png,
+# separando la mitad de lejos de la de cerca (romtools/paletas.py):
+#
+#                pista                      linea
+#     lejos    (49, 82, 123)          (148, 148, 165)
+#     cerca    (57, 90, 132)          (181, 181, 198)
+#
+# El corte esta en la red: la franja y=103..118 es la red y a partir de y=119 el
+# cesped ya es el tono claro. O sea que el original pinta la mitad lejana mas
+# oscura que la cercana, y las lineas tambien cambian de tono.
+#
+# El clon pintaba todo con un unico color, y por eso la comparacion pixel a
+# pixel daba 0% aunque la geometria estuviese bien.
+#
+# 'lejos' es el mismo tono que el cesped de alrededor: (49,82,123) es el 66% de
+# lo que hay fuera de la pista.
+COLORES_DE = {
+    'dura':   dict(dentro=(90, 132, 115), lejos=(90, 132, 115),
+                   out=(173, 140, 115), abajo=(173, 140, 115),
+                   linea=(255, 255, 255), linea_lejos=(255, 255, 255)),
+    'tierra': dict(dentro=(176, 132, 96), lejos=(176, 132, 96),
+                   out=(150, 112, 82),
+                   linea=(255, 255, 255), linea_lejos=(255, 255, 255)),
+    'cesped': dict(dentro=(96, 150, 84), lejos=(96, 150, 84),
+                   out=(78, 126, 70),
+                   linea=(240, 240, 236), linea_lejos=(240, 240, 236)),
+    'noche':  dict(dentro=(57, 90, 132), lejos=(49, 82, 123),
+                   out=(49, 82, 123), abajo=None,
+                   linea=(181, 181, 198), linea_lejos=(148, 148, 165)),
+    'montana': dict(dentro=(140, 146, 152), lejos=(140, 146, 152),
+                    out=(112, 120, 128),
+                    linea=(248, 248, 252), linea_lejos=(248, 248, 252)),
+    'playa':  dict(dentro=(222, 200, 152), lejos=(222, 200, 152),
+                   out=(202, 180, 134),
+                   linea=(255, 255, 255), linea_lejos=(255, 255, 255)),
+    'templo': dict(dentro=(160, 118, 92), lejos=(160, 118, 92),
+                   out=(132, 96, 74),
+                   linea=(244, 236, 220), linea_lejos=(244, 236, 220)),
+    'resort': dict(dentro=(118, 178, 176), lejos=(118, 178, 176),
+                   out=(94, 154, 154),
+                   linea=(255, 255, 255), linea_lejos=(255, 255, 255)),
+    'estadio': dict(dentro=(108, 126, 92), lejos=(108, 126, 92),
+                    out=(86, 102, 74),
+                    linea=(240, 244, 236), linea_lejos=(240, 244, 236)),
+}
+
+
 def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
                   bola_pos, con_banda: bool):
     """Pista en trapecio, proyectada con la camara del original.
@@ -84,29 +160,12 @@ def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
     """
     surf = next((c for c in court.COURTS if c['key'] == court_key),
                 court.COURTS[0])
-    COLORES = {
-        'dura':   dict(dentro=(107, 156, 132), out=(90, 132, 115),
-                       linea=(255, 255, 255)),
-        'tierra': dict(dentro=(176, 132, 96), out=(150, 112, 82),
-                       linea=(255, 255, 255)),
-        'cesped': dict(dentro=(96, 150, 84), out=(78, 126, 70),
-                       linea=(240, 240, 236)),
-        'noche':  dict(dentro=(58, 78, 110), out=(44, 60, 88),
-                       linea=(196, 200, 214)),
-        'montana': dict(dentro=(140, 146, 152), out=(112, 120, 128),
-                        linea=(248, 248, 252)),
-        'playa':  dict(dentro=(222, 200, 152), out=(202, 180, 134),
-                       linea=(255, 255, 255)),
-        'templo': dict(dentro=(160, 118, 92), out=(132, 96, 74),
-                       linea=(244, 236, 220)),
-        'resort': dict(dentro=(118, 178, 176), out=(94, 154, 154),
-                       linea=(255, 255, 255)),
-        'estadio': dict(dentro=(108, 126, 92), out=(86, 102, 74),
-                        linea=(240, 244, 236)),
-    }[surf['backdrop']]
+    COLORES = COLORES_DE[surf['backdrop']]
     col_in = COLORES['dentro']
+    col_lejos = COLORES['lejos']
     col_out = COLORES['out']
     blanco = COLORES['linea']
+    blanco_lejos = COLORES['linea_lejos']
     BH = court.BASELINE_HALF
     hw = court.DOUBLES_HALF_W
     sg = court.SINGLES_HALF_W
@@ -127,57 +186,107 @@ def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
     #
     # En el frame centrado tambien se ven, solo que menos. Antes el clon
     # llenaba la pantalla de un color plano y no los tenia.
-    ARRIBA = (14, 22, 58)
-    ABAJO = (165, 99, 66)
+    ARRIBA = col_out
+    ABAJO = COLORES.get('abajo')
+    # ABAJO puede ser None: en la pista azul el cesped de cerca LLEGA HASTA EL
+    # BORDE INFERIOR de la pantalla. Medido en t00400.png, de y=208 a y=223 la
+    # fila es (57,90,132), que es el tono de la pista, no el de fuera. O sea
+    # que en esa pista no se ve franja de fuera abajo. En la verde si se ve, y
+    # es (173,140,115). Antes se pintaba siempre una franja y por eso el clon
+    # metia 19 filas del color equivocado abajo del todo.
     y_far = cam.y_de_z(-BH)
     y_near = cam.y_de_z(BH)
     if y_far > 0:
         pygame.draw.rect(screen, ARRIBA, (0, 0, cam.w, y_far))
-    if y_near < cam.h:
+    if y_near < cam.h and ABAJO is not None:
         pygame.draw.rect(screen, ABAJO, (0, max(0, y_near), cam.w,
                                          cam.h - max(0, y_near)))
+    elif y_near < cam.h:
+        pygame.draw.rect(screen, col_in, (0, max(0, y_near), cam.w,
+                                          cam.h - max(0, y_near)))
 
     # grosor de linea proporcional a la ventana (2 px en el original)
     ref = max(1.0, (cam.y_near - cam.y_far) / 158.0)
     lw = max(1, round(2.0 * ref))
     lw_fuerte = max(1, round(3.0 * ref))
 
-    # ---------- 1. relleno de la pista de dobles
-    pygame.draw.polygon(screen, col_out,
+    # ---------- 1. relleno de la pista, EN DOS TONOS
+    #
+    # La mitad lejana va con col_lejos y la cercana con col_in, y el corte esta
+    # en la red (z=0), que es donde el original cambia de tono. Antes se
+    # rellenaba todo con col_out, que es el color del cesped de ALREDEDOR, y
+    # por eso la pista entera salia del color equivocado.
+    pygame.draw.polygon(screen, col_lejos,
                         [P(-hw, -BH), P(hw, -BH), P(hw, BH), P(-hw, BH)])
-
-    # ---------- 2. franjas de cesped segado
-    #
-    # El original alterna (107,156,132) con (90,132,115). El contraste son
-    # unos 20 niveles por canal, no un rayado fuerte.
-    BANDA = tuple(min(255, int(c * 0.22 + d * 0.78))
-                  for c, d in zip(col_in, col_out))
-    N = 8
-    for i in range(N):
-        if i % 2:
-            continue
-        z0 = -BH + i * (2 * BH / N)
-        z1 = z0 + 2 * BH / N
-        pygame.draw.polygon(screen, BANDA,
-                            [P(-hw, z0), P(hw, z0), P(hw, z1), P(-hw, z1)])
-
-    # ---------- 3. pista de simples, como tono mas claro dentro
-    #
-    # En el original la zona de simples se distingue por el tono del cesped, no
-    # por una linea: las calles de dobles son de otro color de cesped.
     pygame.draw.polygon(screen, col_in,
-                        [P(-sg, -BH), P(sg, -BH), P(sg, BH), P(-sg, BH)])
+                        [P(-hw, 0.0), P(hw, 0.0), P(hw, BH), P(-hw, BH)])
 
-    # ---------- 4. TODAS las lineas, encima de todo
+    # ---------- 2. NO hay franjas de cesped segado
     #
-    # Laterales de dobles y lineas de fondo: el contorno del trapecio. En el
-    # emulador van de x=31..223 en y=52 a x=16..239 en y=204.
-    pygame.draw.lines(screen, blanco, True,
-                      [P(-hw, -BH), P(hw, -BH), P(hw, BH), P(-hw, BH)], lw)
+    # ANTES LAS HABIA, y eran un error de 15.523 px, el 27% de la imagen. El
+    # clon pintaba ocho franjas alternas con un color mezcla de los dos tonos
+    # (50,83,124), que no aparece NI UNA VEZ en el original.
+    #
+    # Barriendo filas del original de lado a lado, la pista es de un color solo:
+    #
+    #   y=140   57,90,132  57,90,132  57,90,132  74,90,107  57,90,132 ...
+    #   y=170   57,90,132  57,90,132  57,90,132  57,90,132  57,90,132 ...
+    #   y=190   57,90,132  57,90,132  57,90,132  57,90,132  57,90,132 ...
+    #
+    # Lo unico que se intercala es (74,90,107) en la mitad cercana y (66,82,99)
+    # en la lejana, sueltos y en un patron disperso: es el TRAMADO del juego, no
+    # un rayado de la cortadora. Esos dos colores son el 6% de la pista.
+
+    # ---------- 3. la zona de simples NO tiene tono propio
+    #
+    # Antes se rellenaba con col_in, y el comentario decia que en el original la
+    # zona de simples se distingue por el tono del cesped. ES FALSO, y se vio al
+    # superponer: barriendo una fila de lado a lado, del x=14 al x=243, la pista
+    # es (57,90,132) en todo el ancho, con unos puntos sueltos (74,90,107) que
+    # son el tramado del juego. No hay ninguna diferencia entre las calles de
+    # dobles y las de simples.
+    #
+    #   y=140   57,90,132  57,90,132  57,90,132  74,90,107  57,90,132 ...
+    #   y=170   57,90,132  57,90,132  57,90,132  57,90,132  57,90,132 ...
+    #   y=190   57,90,132  57,90,132  57,90,132  57,90,132  57,90,132 ...
+    #
+    # El limite de simples lo dibujan las LINEAS, no un cambio de color.
+
+    # ---------- 4. TODAS las lineas, encima de todo, EN DOS TONOS
+    #
+    # El original dibuja la mitad lejana con un tono de linea y la cercana con
+    # otro. Medido (romtools/paletas.py):
+    #
+    #     lejos   (148, 148, 165)
+    #     cerca   (181, 181, 198)
+    #
+    # Antes se pintaba todo con el tono de cerca, y por eso en la mitad de arriba
+    # el clon se veia con lineas mas claras de lo que son.
+    #
+    # El contorno del trapecio se dibuja en dos trozos, por el lateral de
+    # simples (que va de x=31..223 en y=52 a x=16..239 en y=204 en el emulador).
+    def linea_2colores(p0, p1):
+        """Pinta un segmento con el color de la mitad en la que cae."""
+        y0, y1 = p0[1], p1[1]
+        y_red = cam.y_de_z(0.0)
+        if (y0 < y_red) == (y1 < y_red):
+            pygame.draw.line(screen, blanco_lejos if y0 < y_red else blanco,
+                             p0, p1, lw)
+            return
+        # el segmento cruza la red: se parte en el punto de corte
+        t = (y_red - y0) / max(1e-6, (y1 - y0))
+        corte = (int(p0[0] + (p1[0] - p0[0]) * t), y_red)
+        pygame.draw.line(screen, blanco_lejos, p0, corte, lw)
+        pygame.draw.line(screen, blanco, corte, p1, lw)
+
+    for s in (-1, 1):
+        linea_2colores(P(s * hw, -BH), P(s * hw, BH))
+    pygame.draw.line(screen, blanco_lejos, P(-hw, -BH), P(hw, -BH), lw)
+    pygame.draw.line(screen, blanco, P(-hw, BH), P(hw, BH), lw)
 
     # Laterales de simples: la linea interior, que en el original si se ve
-    pygame.draw.line(screen, blanco, P(-sg, -BH), P(-sg, BH), lw)
-    pygame.draw.line(screen, blanco, P(sg, -BH), P(sg, BH), lw)
+    for s in (-1, 1):
+        linea_2colores(P(s * sg, -BH), P(s * sg, BH))
 
     # Linea central de saque: de la red a la linea de servicio, a cada lado
     for s in (-1, 1):
@@ -199,31 +308,47 @@ def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
 
 
 def dibujar_red(screen: Surface, cx: int, y: int, w: int, altura_px: float):
-    """Red con la altura REAL de 0.914 m escalada con el eje vertical.
+    """La red, MEDIDA, no dibujada a ojo.
 
-    Antes se dibujaba con 26 px fijos, que en la ventana del clon son 26 px
-    contra los ~9 que le tocan a 0.914 m: era una valla, no una red. Ahora es
-    semitransparente con trama fina, que es como se ve en el original.
+    ANTES ERA INVENTADA. Se hacia una tela semitransparente gris-azulada con una
+    trama, mas una cinta blanca arriba. Al superponer el clon con el frame real
+    se ve que no se parece en nada: la red del original es una alternancia de
+    DOS COLORES, una fila cada uno, y solo hay 14 filas.
+
+    MEDIDO en m7probe/t00400.png, en la columna 80 de y=103 a y=119:
+
+        y=103   (165,165,165)   el cable
+        y=104   ( 74, 82, 49)   \
+        y=105   (140,148,255)    |  alternando, UNA FILA cada uno
+        y=106   ( 74, 82, 49)    |
+        ...                     /
+        y=117   (140,148,255)
+        y=118   ( 41, 74, 82)   el cierre
+        y=119   ( 57, 90,132)   ya es cesped
+
+    Los dos colores de la malla se reparten al 50/50 (42.98% y 42.84%), que es
+    lo que hace una alternancia de 14 filas.
+
+    Y el ancho: el original la dibuja entre los POSTES, que estan en x=8 y
+    x=245, es decir 237 px, mas ancho que la pista (que ahi mide 202). Antes se
+    dibujaba al ancho de la pista. Por eso el poste va aparte, de 3 px, como en
+    el original.
     """
-    h = max(4, int(altura_px))
+    # 14 filas de malla en 256x224. La altura real depende del eje vertical,
+    # pero la malla SIEMPRE alterna fila a fila.
+    filas = max(6, int(altura_px))
     x0 = cx - w // 2
-    # En el original la red es una banda CLARA gris-azulada con la cinta
-    # blanca arriba, no una malla oscura. Mirado en el fotograma de youtube
-    # tGSa4PwE_7Y: se ve elInterior claro contra el cesped.
-    tela = pygame.Surface((max(2, w), h), pygame.SRCALPHA)
-    tela.fill((196, 206, 218, 150))
-    for j in range(0, h, 3):
-        pygame.draw.line(tela, (150, 164, 182, 170), (0, j), (w, j), 1)
-    for i in range(0, w, 5):
-        pygame.draw.line(tela, (150, 164, 182, 120), (i, 0), (i, h), 1)
-    screen.blit(tela, (x0, y - h))
-    # cinta superior, la unica linea blanca continua del original
-    pygame.draw.line(screen, (250, 250, 250), (x0, y - h),
-                     (x0 + w, y - h), 2)
-    # postes
+    A = (74, 82, 49)
+    B = (140, 148, 255)
+    for j in range(filas):
+        pygame.draw.rect(screen, A if j % 2 == 0 else B,
+                         (x0, y - filas + j, w, 1))
+    # el cable, una fila encima de la malla
+    pygame.draw.rect(screen, (165, 165, 165), (x0, y - filas - 1, w, 1))
+    # los postes, fuera de la pista
     for s in (-1, 1):
-        pygame.draw.rect(screen, (232, 236, 244),
-                         (cx + s * w // 2 - 3, y - h - 7, 6, h + 7))
+        pygame.draw.rect(screen, (74, 82, 49),
+                         (cx + s * w // 2 - 3, y - filas - 1, 3, filas + 1))
 
 
 def sprite_jugador(ch, alto_px: float) -> Surface:
