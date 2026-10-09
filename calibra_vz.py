@@ -10,7 +10,7 @@ rebote cae en z=-13 a -17 m, cuando la linea de fondo esta en -11.885.
 El alcance de un proyectil es v^2*sin(2t)/g. Asi que para un alcance dado la
 elevacion esta fijada, y la vz se deduce. En vez de calcularla a mano, este
 script BUSCA, para cada uno de los 24, la vz que hace caer la pelota en el
-punto Wanted, y escribe el valor.
+punto Wanted, y los imprime. NO escribe ningun fichero.
 
 El punto Wanted no es el mismo para todos: el saque tiene que caer en el cuadro
 de saque (a 6.40 m de la red), el smash cerca, y los golpes de fondo al fondo.
@@ -22,6 +22,19 @@ Se dispara el golpe real con BallSim, con los tres extremos del rango de
 fuerza del personaje, y se busca por biseccion la vz con la que el punto de
 rebote cae en el objetivo. Se pide que los TRES extremos entren, y se coge el
 valor que mas margen deja.
+
+AVISO: ESTOS VALORES SALEN SIN ESCALAR
+=======================================
+Este script devuelve la vz que haria falta con la tabla ORIGINAL, la de
+`diag_prototipo.py`. Desde la medicion del ROM, `shots.py` guarda
+`ESCALA_VZ_ROM = 0,75` y `VZ_POR_GOLPE` es `tuple(v * ESCALA_VZ_ROM for v
+in (...))` (ver HALLAZGOS.md 8.5). Asi que si se pega aqui un valor hay que
+multiplicarlo por 0,75, o mejor: dejar `ESCALA_VZ_ROM` como esta y pegar el
+valor SIN escalar dentro del `tuple(v * ESCALA_VZ_ROM for v in (...))`.
+
+Ademas: al bajar la vz se pierde el paso por la red (la tabla cruda pasa a
+58/72 con k=0,60), asi que antes de aceptar un valor hay que volver a correr
+`romtools/barrido_vz.py`, que comprueba los 72/72 en cada punto.
 """
 from __future__ import annotations
 

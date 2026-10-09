@@ -320,8 +320,12 @@ class Camera:
     # ======================
     # QUE hace que vscroll cambie. Ahora se sabe que variable mirar, que es
     # una: ppu.mode7.vscroll. Antes no habia forma de encontrarlo.
-    PAN_X_MIN, PAN_X_MAX = -16.0, 16.0
-    PAN_Y_MIN, PAN_Y_MAX = -26.0, 2.0
+    # TOPES MEDIDOS, no puestos a ojo. pan_banda.py, dos sesiones distintas
+    # (noche t00001..t02400 y dura f2600..f4400): el lateral llega a -12 y +12
+    # y el vertical a -31 y +2, y los extremos se repiten en las dos series.
+    # Antes: -16/-16 y -26/+2.
+    PAN_X_MIN, PAN_X_MAX = -12.0, 12.0
+    PAN_Y_MIN, PAN_Y_MAX = -31.0, 2.0
 
     # POR QUE NO HAY ZONA MUERTA CENTRADA
     # ===================================
@@ -330,61 +334,49 @@ class Camera:
     # romtools/panebarrido.py lo demuestra con numeros:
     #
     #     con la zona justa para disparar el 6% de las veces, el paneo mas
-    #     profundo que llega es de -4,9 px, no de -26.
+    #     profundo que llega es de -4,9 px, no de -31.
     #
-    # La razon es geometrica: para llegar a -26 px con zona centrada haria
-    # falta que la pelota estuviera a 26 px del borde de la zona, y para que eso
+    # La razon es geometrica: para llegar a -31 px con zona centrada haria
+    # falta que la pelota estuviera a 31 px del borde de la zona, y para que eso
     # pasara con poca frecuencia la zona tendria que ser enorme, con lo cual
     # el tope se cae. Las dos cosas no caben juntas.
     #
-    # LO QUE SI CUADRA CON LAS DOS MEDIDAS
-    # ====================================
-    # Un BORDE en profundidad, con ganancia. La camara no se mueve hasta que
-    # la pelota llega al fondo del campo del jugador de cerca, y entonces sube
-    # rapido. En coordenadas del mundo, que es como se puede comparar con el
-    # original (la pantalla depende del tamaño de la ventana):
+    # LO QUE DECIA ANTES ESTA SUSTITUIDO POR LO MEDIDO
+    # =================================================
+    # Z_BORDE e Y_GANANCIA NO venian del emulador: se imponian a la vez la
+    # frecuencia de disparo (6,2%) y el tope (-26 px) con las profundidades
+    # que el clon tiene disponibles, y no daban para las dos (el barrido esta
+    # en romtools/panebarrido2.py). Se habia elegido priorizar el tope.
     #
-    #     pelota en z = 10.0 m (fondo de pista)  ->   0 px
-    #     pelota en z = 11.2 m                    -> -17 px
-    #     pelota en z = 11.9 m (ultima linea)    -> -26 px, topado
+    # Y la FRECUENCIA sigue sin cuadrar, pero por el juego y no por la camara:
+    # en el clon la pelota pasa el fondo de pista mas del doble de veces que
+    # en el original, porque los rallies son otros, asi que el paneo vertical
+    # se dispara mas veces aqui que alla.
     #
-    # Z_BORDE y Y_GANANCIA controlan cosas DISTINTAS y por eso se ajustan por
-    # separado:
-    #
-    #     Z_BORDE      cada cuanto se dispara  ->  la FRECUENCIA
-    #     Y_GANANCIA   hasta donde llega      ->  el TOPE
-    #
-    # Y hay que ser honesto con lo que NO se puede igualar. Con el borde
-    # puesto para que la frecuencia sea la del original (6.2%), el tope solo
-    # llegaba a -15,7 px; y bajando el borde para llegar a -26 px, la
-    # frecuencia sube a 12,6%. No hay combinacion que de las dos cosas.
-    #
-    # El motivo NO es la camara, es el juego: en el clon la pelota pasa el
-    # fondo de pista mas del doble de veces que en el original, porque los
-    # rallies son otros. El barrido esta en romtools/panebarrido2.py. Se ha
-    # elegido priorizar el TOPE, porque el tope es lo que el ojo ve (es lo que
-    # hace aparecer el cesped de fuera) y la frecuencia se nota menos.
-    #
-    # Z_BORDE y Y_GANANCIA son los unicos numeros de esta seccion que NO
-    # vienen directamente del emulador: salen de imponer a la vez la frecuencia
-    # (6.2%) y el tope (-26 px) con la profondidades que el clon tiene
-    # disponibles. El original llegaba a -26 con la pelota a 1.7 m del fondo,
-    # algo mas lejos porque su pelota sigue rodando despues de salir.
-    Z_BORDE = 11.30           # m
-    Y_GANANCIA = 44.0         # px de paneo por metro de exceso
-    # El lateral esta menos seguro: en los frames en los que la camara se mueve
-    # de lado, la pelota esta en x=108 de mediana y cuando no se mueve en x=98,
-    # o sea que su posicion lateral casi no distingue un caso del otro. Con 6
-    # episodios de paneo lateral en 30 s no hay muestra para sacarle la ley, asi
-    # que X_BORDE y X_GANANCIA estan puestos por el tope y la frecuencia, no
-    # por una relacion medida.
-    X_BORDE = 0.80            # fraccion del medio ancho del rectangulo
-    X_GANANCIA = 1.8
-    # El suavizado. Con 0.45 la camara llega al 90% del objetivo en unos 5
-    # frames, y el episodio entero dura 10-18, que es lo medido. Con el 0.12
-    # que tenia antes los episodios duraban 107 frames: se notaba una camara
-    # que no paraba.
-    SUAV = 0.45
+    # LO MEDIDO, PAN_AJUSTE.PY:
+    # -------------------------
+    # MEDIDO con pan_ajuste.py sobre 159 pares de la pista noche: error medio
+    # 0,34 px en metros y 0,36 px en filas, que dan lo mismo. Antes eran los dos
+    # numeros de abajo impuestos por la frecuencia y el tope; ahora salen del
+    # dato:
+    #     fila de sombra 188 (z =  9.775 m) ->   0 px
+    #     fila de sombra 204 (z = 11.885 m) -> -17,9 px  (la linea de fondo)
+    #     fila de sombra 216 (z = 13.42  m) -> -31 px, topado
+    # El -17,9 de la linea de fondo es el -17 en el que se queda el paneo en
+    # 227 frames seguidos: no es un tope, es la pelota detras de la linea.
+    Z_BORDE = 9.775           # m
+    Y_GANANCIA = 8.5          # px de paneo por metro de exceso
+    # El lateral TAMBIEN esta medido, con pan_lista.py frame a frame: la racha
+    # 1402-1408 pasa de 72,5 a 85,5 px de descentramiento con el paneo en 0, y
+    # en el 1409 arranca. En 96-97 px ya esta en el tope. O sea, zona muerta
+    # de 87 px y pendiente 1,1-1,4.
+    X_BORDE = 0.719           # 87 px / 121 px = fraccion del medio ancho
+    X_GANANCIA = 1.2
+    # El suavizado. Medido: el paneo se mueve de 0 a 4 px/frame con saltos de
+    # hasta 8. Con 0.45 el primer frame salta 5,4 px y al final va a 4,3
+    # px/frame; con 0.3 va a 3,6 y 2,6, que es la serie 1,2,2,2,2,1 de la
+    # racha 1409-1415.
+    SUAV = 0.3
 
     def set_pan(self, dx: float, dy: float):
         """Paneo en pixeles de REFERENCIA (256x224), acotado a lo medido."""
@@ -398,10 +390,11 @@ class Camera:
     def sigue_pelota(self, bx: float, bz: float):
         """Mueve la camara cuando la pelota llega al fondo de pista.
 
-        No es un seguimiento con zona muerta: es un BORDE con ganancia. La
-        razon esta en el comentario de arriba, y en resumen es que una zona
-        muerta centrada no puede llegar al tope de -26 px sin dispararse en mas
-        de la mitad de los frames.
+        El VERTICAL no es un seguimiento con zona muerta: es un BORDE con
+        ganancia por PROFUNDIDAD, porque una zona muerta centrada no llega al
+        tope sin dispararse en mas de la mitad de los frames (arriba).
+        El LATERAL si tiene zona muerta, de 87 px, y esta medido frame a frame
+        con pan_lista.py.
         """
         sx, sy, _e = self.proyectar(bx, bz)
 
@@ -412,11 +405,18 @@ class Camera:
         else:
             objetivo_y = 0.0
 
-        # lateral: simetrico, con el tope medido de +-16 px
+        # lateral: simetrico, con el tope medido de +-12 px
+        #
+        # EL SIGNO ESTA INVERTIDO respecto a lo que parece logico, y esta
+        # medido: la camara SIGUE a la pelota. Racha 1422 (noche): pelota sin
+        # paneo a +94,5 px del centro y paneo -12, con lo que en pantalla
+        # aparece a +82,5, 12 px mas cerca del centro. Racha 378: pelota a
+        # -84,5 px y paneo +12, aparece a -72,5. Con el signo viejo la pelota
+        # se iba 16 px mas para fuera de donde ya estaba.
         borde_x = (self.rect[2] / 2) * self.X_BORDE
         exceso = abs(sx - self.cx) - borde_x
-        objetivo_x = (math.copysign(self.X_GANANCIA * exceso / self.pan_scale,
-                                    sx - self.cx) if exceso > 0 else 0.0)
+        objetivo_x = (-math.copysign(self.X_GANANCIA * exceso / self.pan_scale,
+                                     sx - self.cx) if exceso > 0 else 0.0)
 
         self.pan_x += (objetivo_x - self.pan_x) * self.SUAV
         self.pan_y += (objetivo_y - self.pan_y) * self.SUAV

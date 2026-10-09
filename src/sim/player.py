@@ -48,8 +48,28 @@ ALT_MIN_CONTACTO = 0.55
 VEL_BASE = 6.2            # m/s
 ACEL = 34.0
 FRENO = 26.0
-ALCANCE_RAQUETA = 1.05    # m desde el centro del cuerpo
-ALCANCE_LUNGE = 1.85
+# ALCANCE MEDIDO EN EL ROM, NO SUPUESTO (romtools/hitbox.py)
+#
+# Se midieron los 2400 frames de la pista noche (m7probe/t) y los 1800 de
+# otro tramo del mismo partido (m7probe/q), que no se solapan (medido por
+# hash: 0 frames identicos entre las dos).  En cada frame esta la pelota y su
+# sombra (-> mundo con la camara calibrada) y las PIERNAS de los dos
+# jugadores (-> el centro del cuerpo real, no el de la bounding box, que se
+# come el brazo y la raqueta justo al golpear).  El rebote no invierte el
+# sentido de z y la devolucion si, asi que cada inversion de vz es un golpe.
+# De 17+8 inversiones salen 11 golpes medibles (el resto: la red, la pelota
+# fuera de linea o detras de la linea de fondo, donde la sombra ya no es
+# fiable).  Distancia en el plano del suelo pelota<->cuerpo:
+#
+#   de pie  (n=10):  min 0,66  mediana 1,33  max 1,52 m     <- 1,50 m
+#   buceo   (n=1):   2,55 m en q328, donde la pose cambia de 21 px a 40 px
+#                    de ancho UN frame despues del giro          <- 2,55 m
+#
+# Antes aqui ponia 1,05 + 1,85 escalando con la velocidad hasta 2,19 m en
+# carrera: sin una sola medida que lo respaldara, y con 10 golpes de pie
+# ninguno por encima de 1,52 m.  El alcance NO depende de la velocidad.
+ALCANCE_RAQUETA = 1.16    # m desde el centro del cuerpo (+ RADIO_CUERPO = 1,50)
+ALCANCE_BUCEO = 2.21      # mientras dura la inmersion (+ RADIO_CUERPO = 2,55)
 RADIO_CUERPO = 0.34
 
 
@@ -145,13 +165,23 @@ class Player:
         self.dir_actual = d
 
     # ------------------------------------------------------------------
+    def alcance_efectivo(self) -> float:
+        """Radio real de golpe, en metros, ya con RADIO_CUERPO.
+
+        1,50 m de pie; 2,55 m mientras se bucea (ambos medidos en el ROM).
+        """
+        if self.caido > 0:
+            return 0.0
+        if self.dive_t > 0:
+            return ALCANCE_BUCEO + RADIO_CUERPO
+        return ALCANCE_RAQUETA + RADIO_CUERPO
+
     def puede_alcanzar(self, bx: float, bz: float, by: float) -> bool:
         if self.caido > 0:
             return False
-        r = ALCANCE_RAQUETA + (ALCANCE_LUNGE - ALCANCE_RAQUETA) * \
-            min(1.0, self.vel_actual / 5.0)
+        r = self.alcance_efectivo()
         d = math.hypot(bx - self.x, bz - self.z)
-        return d <= r + RADIO_CUERPO
+        return d <= r
 
     def intentar_golpe(self, partido, boton: str) -> bool:
         if self.caido > 0 or self.swing_t > 0:
@@ -160,8 +190,7 @@ class Player:
         if not self.puede_alcanzar(b.x, b.z, b.y):
             return False
         d = math.hypot(b.x - self.x, b.z - self.z)
-        alcance = ALCANCE_RAQUETA + (ALCANCE_LUNGE - ALCANCE_RAQUETA) * \
-            min(1.0, self.vel_actual / 5.0)
+        alcance = self.alcance_efectivo()
         # sweet spot: cerca del centro de la zona de golpe. El rango es
         # estrecho (0.94..1.00) porque el valor de la tabla de golpes ES la
         # velocidad real en pista; antes iba de 0.70 a 1.00 y se perdia el 30%

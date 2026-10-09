@@ -199,6 +199,61 @@ for l in p.log[-8:]:
 
 print()
 print('=' * 66)
+print('9) LOS NUMEROS MEDIDOS, CONGELADOS')
+print('=' * 66)
+# La hitbox se midio frame a frame en el ROM con romtools/hitbox.py sobre
+# 11 golpes: de pie la mediana da 1,33 m y el maximo 1,52 m, y buceando
+# 2,55 m en q328 (la caja pasa de 21 a 40 px un frame despues del contacto).
+# El clon aplica 1,50 y 2,55; aqui se congelan para que nadie los suba sin
+# volver a medir.  Que Godot y Python digan lo mismo lo comprueba
+# romtools/gemelos.py.
+from src.sim import player as PJ
+from src.render.camera import Camera as CAM
+
+check('ALCANCE_RAQUETA = 1,16 m', PJ.ALCANCE_RAQUETA == 1.16,
+      f'hoy {PJ.ALCANCE_RAQUETA}')
+check('ALCANCE_BUCEO = 2,21 m', PJ.ALCANCE_BUCEO == 2.21,
+      f'hoy {PJ.ALCANCE_BUCEO}')
+check('RADIO_CUERPO = 0,34 m', PJ.RADIO_CUERPO == 0.34,
+      f'hoy {PJ.RADIO_CUERPO}')
+de_pie = PJ.ALCANCE_RAQUETA + PJ.RADIO_CUERPO
+buceo = PJ.ALCANCE_BUCEO + PJ.RADIO_CUERPO
+check('alcance de pie = 1,50 m', abs(de_pie - 1.50) < 1e-9, f'{de_pie:.2f}')
+check('alcance buceando = 2,55 m', abs(buceo - 2.55) < 1e-9, f'{buceo:.2f}')
+check('de pie no pasa del maximo medido (1,52 m)', de_pie <= 1.52 + 1e-9,
+      f'{de_pie:.2f}')
+check('buceando no duplica el alcance', buceo < 2.0 * de_pie, f'{buceo:.2f}')
+
+# el metodo que el juego usa de verdad, no la constante
+j = Partido(n_humanos=1, dobles=False, court_key='hard',
+            chars=[0, 8, 1, 9]).get(0)
+check('alcance_efectivo() de pie = 1,50', abs(j.alcance_efectivo() - 1.50)
+      < 1e-9, f'{j.alcance_efectivo():.2f}')
+j.dive_t = 0.3
+check('alcance_efectivo() buceando = 2,55',
+      abs(j.alcance_efectivo() - 2.55) < 1e-9, f'{j.alcance_efectivo():.2f}')
+j.dive_t = 0.0
+j.caido = 1
+check('al caer no alcanza nada', j.alcance_efectivo() == 0.0,
+      f'{j.alcance_efectivo():.2f}')
+j.caido = 0
+check('no llega a 1,55 m de pie', not j.puede_alcanzar(j.x + 1.55, j.z, 1.0))
+check('si llega a 1,45 m de pie', j.puede_alcanzar(j.x + 1.45, j.z, 1.0))
+
+# el paneo, medido hasta sus limites (pan_ajuste.py y panebarrido2.py)
+check('PAN_X de -12 a +12 px', (CAM.PAN_X_MIN, CAM.PAN_X_MAX) == (-12.0, 12.0),
+      f'{CAM.PAN_X_MIN}..{CAM.PAN_X_MAX}')
+check('PAN_Y de -31 a +2 px', (CAM.PAN_Y_MIN, CAM.PAN_Y_MAX) == (-31.0, 2.0),
+      f'{CAM.PAN_Y_MIN}..{CAM.PAN_Y_MAX}')
+check('X_BORDE = 0,719', CAM.X_BORDE == 0.719, f'{CAM.X_BORDE}')
+check('X_GANANCIA = 1,2', CAM.X_GANANCIA == 1.2, f'{CAM.X_GANANCIA}')
+check('Z_BORDE = 9,775 m', CAM.Z_BORDE == 9.775, f'{CAM.Z_BORDE}')
+check('Y_GANANCIA = 8,5 px/m', CAM.Y_GANANCIA == 8.5, f'{CAM.Y_GANANCIA}')
+check('SUAV = 0,3', CAM.SUAV == 0.3, f'{CAM.SUAV}')
+
+
+print()
+print('=' * 66)
 if fallos:
     print(f'FALLOS: {len(fallos)}')
     for f in fallos:

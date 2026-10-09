@@ -189,7 +189,47 @@ def _build():
 # El objetivo de caida de cada familia (calibra_vz.py):
 #   SENSYU -9.5, KYOUTUU -9.0, VOLLEY -6.5, L-VOLLEY -4.5, H-VOLLEY -10.2,
 #   SMASH -7.5, SERVICE -4.2 (dentro del cuadro de saque, que esta a 6.40)
-VZ_POR_GOLPE = (
+#
+# ------------------------------------------------------------------
+# LA ESCALA DEL ROM: 0,75
+# ------------------------------------------------------------------
+# Esos objetivos NO se sacaron del ROM: se sacaron del prototipo HTML de
+# 400x600 de este proyecto (`diag_prototipo.py`), que es lo que dice la
+# cabecera de este mismo fichero.  El ROM se puede medir, y dice otra cosa.
+# Medido sobre los 2400 frames de m7probe con el MISMO filtro en los dos lados
+# (en pantalla, h >= 3,5 px que es el suelo del detector de sombra, y la sombra
+# DENTRO de la pista, para excluir la zona de saque donde en el original la
+# tapa el propio servidor):
+#
+#     ORIGINAL   635 frames   mediana 21 px   max 39 px = 2,38 m
+#                frames con h >= 40 px:  0
+#     REPLICA    1098 frames  mediana 34 px   max 66 px = 4,02 m
+#                frames con h >= 40 px:  390
+#
+# El original NUNCA pasa de 2,38 m en 2400 frames.  La ventana de busqueda de la
+# sombra es `y_bot + 100` filas (6,1 m), asi que el techo NO es un artefacto.
+#
+# Barrido de k sobre `VZ_POR_GOLPE` (romtools/barrido_vz.py):
+#
+#       k    tabla   mediana  max  h>=40  puntos
+#     0,60   58/72      22     52    104     8
+#     0,70   69/72      25     52    119     7
+#     0,75   72/72      25     52     95     7      <- aqui
+#     0,85   72/72      31     79    365     4
+#     1,00   72/72      34     66    390     6
+#
+# 0,75 es el valor mas bajo que conserva los 72/72 de diag_tabla (los 24 golpes
+# pasando la red y cayendo en pista con los tres extremos de fuerza); mas abajo
+# la tabla se rompe.  O sea que el valor esta en el borde de lo que la tabla
+# aguanta, no es una eleccion comoda.
+#
+# Lo que SIGUE sin cuadrar: los 95 frames que aun quedan a h >= 40 px son TODOS
+# el saque, que se contacta a 2,85 m (`ORIGEN['serve']` y el lanzamiento de
+# match.py).  Eso se puede bajar a ~2,0 m, pero obliga a recalibrar
+# VZ_SAQUE/VZ_SAQUE_B a la vez porque desde mas bajo la pelota ya no pasa la
+# red con el angulo crudo de la tabla.  Pendiente y documentado, no tocado.
+ESCALA_VZ_ROM = 0.75
+VZ_POR_GOLPE = tuple(v * ESCALA_VZ_ROM for v in (
     8.62, 9.81, 9.06, 11.01,      # SENSYU
     8.12, 9.63, 8.73, 10.62,      # KYOUTUU
     7.94, 9.16, 8.28, 10.41,      # VOLLEY(L)
@@ -197,7 +237,7 @@ VZ_POR_GOLPE = (
     9.01, 10.66, 9.67, 12.19,     # H-VOLLEY
     -3.64, -1.56,                 # SMASH A, B
     2.13, 4.49,                   # SERVICE A, B
-)
+))
 
 _SPIN_VAR = (1.00, 0.86, 1.12, 0.80)
 
