@@ -39,6 +39,7 @@ class Equipo:
     jugadores: list[Player] = field(default_factory=list)
     puntos_set: int = 0
     juegos: int = 0
+    sets_ganados: int = 0
 
 
 class Partido:
@@ -78,6 +79,7 @@ class Partido:
         self.ultimo_jugador: int | None = None
         self.punto_ganador: int | None = None
         self.ganador: int | None = None
+        self.tiebreak = False
         self.turnos_cambio = 0
         self.log: list[str] = []
         self.strobo = False
@@ -496,17 +498,56 @@ class Partido:
         # saque sino que un equipo se pasaba el partido sirviendo.
         # Ademas el splice estaba dentro de un for sobre equipos, asi que
         # con los dos equipos en 4 puntos el splice se ejecutaba dos veces.
-        fin_de_juego = False
-        for e in self.equipos:
-            if e.puntos_set >= 4:
-                e.puntos_set = 0
-                e.juegos += 1
-                fin_de_juego = True
-        if fin_de_juego:
+        #
+        # REGLAS DE PUNTOS (ronda 3): antes bastaban 4 puntos
+        # ("if e.puntos_set >= 4") sin deuce ni diferencia: 40-40 y el
+        # siguiente punto daba el juego, y lo peor: NO existia el set, asi
+        # que los juegos subian sin parar y el marcador de la atraccion
+        # llegaba a 250 games.  Ahora, reglas de tenis estandar (el original
+        # exacto sigue sin medir, se documento como pendiente):
+        #   * JUEGO: el primero con >=4 puntos y diferencia >=2 (deuce/AD).
+        #   * SET  : el primero con 6 juegos y diferencia >=2; el 6-6 juega
+        #     TIEBREAK: el primero con 7 y diferencia de 2, y el saque
+        #     alterna cada dos puntos tras el primero.
+        #   * PARTIDO: sets_a_ganar sets (el manual: 3-set => 2, 5-set => 3).
+        # El saque NO se resetea al empezar set (el comportamiento del
+        # original en el cambio de set no esta medido): asi la secuencia
+        # fisica queda identica a la de antes en los partidos sin deuce.
+        a, b = self.equipos[0].puntos_set, self.equipos[1].puntos_set
+        if self.tiebreak:
+            if (a >= 7 and a - b >= 2) or (b >= 7 and b - a >= 2):
+                self._gana_set(0 if a > b else 1)
+            elif (a + b) % 2 == 1:
+                self._alternar_saque()
+        elif (a >= 4 and a - b >= 2) or (b >= 4 and b - a >= 2):
+            eq = 0 if a > b else 1
+            self.equipos[eq].juegos += 1
+            self.equipos[0].puntos_set = 0
+            self.equipos[1].puntos_set = 0
             self._alternar_saque()
-        self.faults = 0
-        self.preparar_saque()
-        self.estado = Estado.ESPERA_SAQUE
+            ja, jb = self.equipos[0].juegos, self.equipos[1].juegos
+            if (ja >= 6 and ja - jb >= 2) or (jb >= 6 and jb - ja >= 2):
+                self._gana_set(0 if ja > jb else 1)
+            elif ja == 6 and jb == 6:
+                self.tiebreak = True
+        if self.estado != Estado.FIN_PARTIDO:
+            self.faults = 0
+            self.preparar_saque()
+            self.estado = Estado.ESPERA_SAQUE
+
+    def _gana_set(self, eq: int):
+        """El set es para el equipo eq: suma, limpia los juegos y, si era el
+        ultimo set del partido, lo cierra."""
+        self.equipos[eq].sets_ganados += 1
+        self.equipos[0].juegos = 0
+        self.equipos[1].juegos = 0
+        self.tiebreak = False
+        if self.equipos[eq].sets_ganados >= self.sets_a_ganar:
+            self.estado = Estado.FIN_PARTIDO
+            self.ganador = eq
+            self.log.append(f'fin del partido: gana el equipo {eq}')
+        else:
+            self.log.append(f'set para el equipo {eq}')
 
     # ------------------------------------------------------------------
     def _alternar_saque(self):
@@ -522,6 +563,13 @@ class Partido:
     # ------------------------------------------------------------------
     def marcador(self) -> str:
         a, b = self.equipos[0].puntos_set, self.equipos[1].puntos_set
+        if self.tiebreak:
+            return f'{a}  -  {b}'
+        if a >= 3 and b >= 3:
+            if a == b:
+                return '40  -  40'
+            return 'AD  -  40' if a > b else '40  -  AD'
+
         def p(v):
             return ('0', '15', '30', '40', 'AD')[v] if v < 5 else str(v)
         return f'{p(a)}  -  {p(b)}'
