@@ -548,6 +548,11 @@ class Partido:
             self.log.append(f'fin del partido: gana el equipo {eq}')
         else:
             self.log.append(f'set para el equipo {eq}')
+            # el anuncio del set decisivo: el ROM lo enseña ~3 s antes del
+            # primer punto del set final (cosecha: llam_01830 del demo)
+            if (self.equipos[0].sets_ganados == self.sets_a_ganar - 1
+                    and self.equipos[1].sets_ganados == self.sets_a_ganar - 1):
+                self.ref.announce(referee.Call.FINAL_SET)
 
     # ------------------------------------------------------------------
     def _alternar_saque(self):

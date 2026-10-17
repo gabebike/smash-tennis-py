@@ -68,6 +68,10 @@ class Call(Enum):
     LINE_IN = 'LINE IN !'
     LINE_OUT = 'LINE OUT'
     FAULT = 'FAULT'
+    # El anuncio del set decisivo: NO es de la tabla de 27 llamadas del
+    # ROM, pero si esta medido en el framebuffer (cosecha larga: 7 frames
+    # votados, texto centrado en x=128 con subrayada propia).
+    FINAL_SET = 'FINAL SET'
 
 
 # Cuantas llamadas hay de cada familia: sirve para verificar que la
