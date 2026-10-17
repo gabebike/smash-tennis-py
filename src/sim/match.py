@@ -566,9 +566,11 @@ class Partido:
         if self.tiebreak:
             return f'{a}  -  {b}'
         if a >= 3 and b >= 3:
+            # vocabulario medido del ROM (paridad con match.gd): DEUCE
+            # sustituye al marcador entero; la ventaja es "Adv"
             if a == b:
-                return '40  -  40'
-            return 'AD  -  40' if a > b else '40  -  AD'
+                return 'DEUCE'
+            return 'Adv  -  40' if a > b else '40  -  Adv'
 
         def p(v):
             return ('0', '15', '30', '40', 'AD')[v] if v < 5 else str(v)
