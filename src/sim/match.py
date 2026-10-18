@@ -407,10 +407,20 @@ class Partido:
             if e.startswith('bounce') or e == 'dead':
                 self._al_rebotar()
                 return
-            # El golpe fuerte contra la red es una FALTA y el punto acaba.
-            #
-            # Sin anuncio: el ROM no tiene ninguna de sus 27 llamadas para
-            # "net", asi que no se inventa una.
+            # El golpe fuerte contra la red es una FALTA y el punto acaba,
+            # CON anuncio "NET".  El comentario viejo ("el ROM no tiene
+            # ninguna de sus 27 llamadas para net") estaba refutado por el
+            # propio demo: el ROM SI anuncia NET en la banda media de texto
+            # (filas 14-16 del mapa 0xD000, que no es la tabla del
+            # announcer).  Medido con Mesen:
+            #   * NET ocupa 18 celdas del mapa en f4848..f4944 (cosecha
+            #     FL13 cada 16 frames), sin celdas en f4832 ni f4960; el
+            #     framebuffer FL15 de f4840 ya muestra NET y el de f4960
+            #     ya no -> 120 frames = 2,0 s.
+            #   * el punto acaba en f4896 (WRAM $0130/$0132 = "0 / 15"):
+            #     la llamada nace 56 frames antes y le sobrevive.
+            # net_hard y net_cord son el mismo toque de red visto con la
+            # pelota baja o en la cinta; los dos anuncian NET.
             #
             # Antes no se miraba nada de esto y el partido se colgaba: la
             # pelota rebotaba contra la red, volvia al campo del que golpeo, y
@@ -418,8 +428,15 @@ class Partido:
             # 512 y 1379 golpes acumulados en dos puntos, marcador 0-200. Es la
             # razon de que los golpes por punto se hubieran hundido a 1.
             if e == 'net_hard':
+                if self.estado == Estado.RALLY:
+                    self.ref.announce(referee.Call.NET)
                 self._falla(self.ultimo_jugador)
                 return
+            if e == 'net_cord' and self.estado == Estado.RALLY:
+                # roce de cinta con el rally vivo: solo el anuncio (la
+                # pelota sigue jugable y el anuncio se va solo a los
+                # 2,0 s medidos)
+                self.ref.announce(referee.Call.NET)
 
     def _al_rebotar(self):
         b = self.ball.ball

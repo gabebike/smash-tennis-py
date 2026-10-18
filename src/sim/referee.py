@@ -72,6 +72,12 @@ class Call(Enum):
     # ROM, pero si esta medido en el framebuffer (cosecha larga: 7 frames
     # votados, texto centrado en x=128 con subrayada propia).
     FINAL_SET = 'FINAL SET'
+    # "NET": tampoco es de la tabla de 27; se mide en el LAYER de VRAM
+    # (banda media, filas 14-16 del mapa 0xD000, x0=106) y en el demo
+    # aparece en f4840..f4959 (120 frames = 2,0 s): nace con el toque
+    # de red 56 frames antes de que acabe el punto (f4896, 0/15) y le
+    # sobrevive.
+    NET = 'NET'
 
 
 # Cuantas llamadas hay de cada familia: sirve para verificar que la
@@ -88,6 +94,14 @@ CUENTA = {
     'line': 2,
 }
 assert sum(CUENTA.values()) == 27
+
+
+# Duracion medida de algunas llamadas, en segundos.  NET: 120 frames
+# exactos (aparece en f4840, ya no hay celdas del mapa en f4960) = 2,0
+# s.  OUT: los dos eventos del demo (f5600..f5712 y f7264..f7392,
+# cosecha cada 16 frames, +-16) son consistentes con esos 120 frames.
+# El resto: 2,4 sin medir aun por frame (no se inventa duracion).
+DUR = {Call.NET: 2.0, Call.OUT_D: 2.0}
 
 
 # ----------------------------------------------------------------------
@@ -107,7 +121,10 @@ class Referee:
     def update(self, dt: float):
         if self.call is not None:
             self.call_t += dt
-            if self.call_t > 2.4:
+            # Duracion medida de algunas llamadas, en segundos (NET:
+            # 120 frames exactos en el demo, f4840..f4959 = 2,0 s).  El
+            # resto sigue con los 2,4 generales sin medir aun por frame.
+            if self.call_t > DUR.get(self.call, 2.4):
                 self.call = None
 
     # ------------------------------------------------------------------
