@@ -165,10 +165,13 @@ class Partido:
         srv.vx = srv.vz = 0.0
         srv.swing_t = 0.0
         srv.caido = 0.0
-        srv.en_saque = True
+        # EL ORDEN IMPORTA (paridad con match.gd): el bucle de abajo pone
+        # en_saque = False a TODOS, asi que srv.en_saque = True tiene que
+        # ir DESPUES. Antes iba antes y el flag quedaba siempre False.
         for p in self.jugadores:
             p.en_saque = False
             p._serve_ready = 0      # reiniciar la espera del saque
+        srv.en_saque = True
         self.rally = 1.0             # la rampa de velocidad es por punto
         self.estado = Estado.ESPERA_SAQUE
 
@@ -440,22 +443,38 @@ class Partido:
 
     def _al_rebotar(self):
         b = self.ball.ball
+        # SOLO EL PRIMER REBOTE DE CADA GOLPE SE JUEGA LA LINEA (y el resto
+        # de llamadas del arbitro). El segundo rebote no decide nada: si el
+        # primero era bueno, la pelota seguia viva y el punto es del que
+        # golpeo (el rival no llego), sea donde sea ese segundo rebote.
+        #
+        # Antes se pasaba TAMBIEN el segundo a arbitrar(). Medido con
+        # diag_ia.py sobre 6 partidos (447 puntos): el 93% de los puntos
+        # (416/447) acababa con un falso OUT en el segundo rebote -el
+        # PRIMER rebote dentro en el 100% de los 357 MIZU y el 97% de los
+        # 61 OUT(D), 2 rebotes por vuelo en 357/357-, porque la pelota
+        # aterriza dentro (z mediana +3,7 m), patina mas alla del fondo
+        # (el prototipo no frena la velocidad horizontal al rebote) y el
+        # arbitro llamaba OUT CONTRA el que habia acertado. Consecuencias:
+        # media de 2,01 golpes por punto, 80% de puntos regalados y la IA
+        # parecia debil cuando en realidad sus buenos golpes se le
+        # contaban como faltas suyas. Era el corazon de "la IA no quiere
+        # pegarle": ni hacian falta rallies, el punto ya se habia perdido
+        # con un OUT inventado.
+        if b.bounces >= 2:
+            if b.crossed_net:
+                # llego al campo contrario y nadie la devolvio: gana el
+                # que golpeo
+                self._gana(self.ultimo_jugador)
+            else:
+                # no llego a cruzar la red: fallo del que golpeo
+                self._falla(self.ultimo_jugador)
+            return
         c = self.ref.arbitrar(b.x, b.z, self.dobles, b.speed(),
                              b.crossed_net)
         if c is not None:
             # el arbitro ve una falta del que golpeo: el punto es del rival
             self._falla(self.ultimo_jugador, c)
-            return
-        if b.bounces < 2:
-            return
-        # doble rebote. Los dos casos estaban invertidos: un golpe que el
-        # receptor no devuelve daba el punto al receptor.
-        if b.crossed_net:
-            # llego al campo contrario y nadie la devolvio: gana el que golpeo
-            self._gana(self.ultimo_jugador)
-        else:
-            # no llego a cruzar la red: fallo del que golpeo
-            self._falla(self.ultimo_jugador)
 
     def _revisar_fuera(self):
         b = self.ball.ball
