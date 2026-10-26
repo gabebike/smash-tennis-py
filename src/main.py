@@ -253,9 +253,15 @@ def main():
                 if e.key == pygame.K_l:
                     p.get(0).intentar_golpe(p, 'X')
                 if e.key == pygame.K_SPACE:
+                    # Mismo esquema que Main._controlar en Godot: en espera
+                    # de saque lanza el toss; en cualquier otro momento
+                    # golpea (devolucion incluida). Antes ESPACIO solo
+                    # lanzaba y el menuncio prometia "ESPACIO golpear".
                     pj = p.get(0)
                     if p.estado == Estado.ESPERA_SAQUE and p.serve_index == 0:
                         p.lanzar_toss(pj)
+                    else:
+                        pj.intentar_golpe(p, 'A')
 
         if not pausa:
             jugar_pantalla(screen, clock, p, cam, hud, fuente)
