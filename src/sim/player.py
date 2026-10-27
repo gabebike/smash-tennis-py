@@ -354,6 +354,45 @@ class Player:
             # apuntar al hueco: al lado contrario
             self.dir_actual = self._apuntar(partido, b)
             self.intentar_golpe(partido, boton)
+        elif (volley and en_mi_campo and viene and altura_ok
+              and self.swing_t <= 0 and self.caido <= 0
+              and self.dive_t <= 0):
+            # No llega de pie pero SI buceando: el alcance medido pasa de
+            # 1,50 a 2,55 m. bucear() existia desde el principio y no tenia
+            # ni una llamada. El disparo tiene que ser fino: medido con
+            # diag_ia.py, las dos primeras versiones ("esta cerca" y
+            # "viene hacia mi campo") buceaban por pelotas que ya habian
+            # pasado de largo -vz*lado > 0 solo dice que la pelota va hacia
+            # MI CAMPO, no hacia MI-: 28-44 buceos y el 41-47% de los puntos
+            # perdidos con el jugador caido y el balon a 0,84-0,88 m.
+            # Ahora se simula la pelota 0,5 s y solo se bucea si su punto
+            # de maximo acercamiento cae dentro del alcance de buceo y a
+            # altura golpeable: el buceo deja 0,9 s en el suelo y no se
+            # puede regalar.
+            bx2, by2, bz2 = b.x, b.y, b.z
+            vx2, vy2, vz2 = b.vx, b.vy, b.vz
+            e_s = partido.surface.restitution
+            f_s = partido.surface.friction
+            d_min = math.hypot(bx2 - self.x, bz2 - self.z)
+            alto_ok = ALT_MIN_CONTACTO <= by2 <= 1.75
+            for _ in range(30):          # 0,5 s a 60 Hz
+                vy2 -= court.G_JUEGO / 60
+                bx2 += vx2 / 60
+                by2 += vy2 / 60
+                bz2 += vz2 / 60
+                if by2 <= 0.033:
+                    by2 = 0.033
+                    vy2 = -vy2 * e_s
+                    vx2 *= f_s
+                    vz2 *= f_s
+                dd = math.hypot(bx2 - self.x, bz2 - self.z)
+                if dd < d_min:
+                    d_min = dd
+                    alto_ok = ALT_MIN_CONTACTO <= by2 <= 1.75
+            if (ALCANCE_RAQUETA + RADIO_CUERPO < d_min
+                    <= ALCANCE_BUCEO + RADIO_CUERPO - 0.10
+                    and alto_ok):
+                self.bucear()
 
     # ------------------------------------------------------------------
     def _apuntar(self, partido, b) -> float:
@@ -377,13 +416,43 @@ class Player:
         signo = -1 if (self.idx % 2 == 0) else 1
         if self.rng.random() < 0.35:
             signo = -signo
-        # dentro del campo, sin pegarse a la linea
-        objetivo_x = signo * hw * self.rng.uniform(0.10, 0.55)
+        # dentro del campo, sin pegarse a la linea. El centro de apuntado va
+        # de 0,12 a 1,23 m del eje (3-30% del medio ancho): la medida del
+        # original son golpes casi rectos (11% lateral, ~7 grados). Con el
+        # 55% de antes (2,26 m) mas la dispersion real (sigma 1,6 m a 17 m
+        # de vuelo) la pelota caia 0,4-0,7 m fuera del costado en 121 de 268
+        # puntos (45%: GORO 80 + WALL 41). El vuelo es de 16-18 m, no de
+        # los 13 m que asume el angulo: cada metro de centro de apuntado se
+        # paga 1,3 m en el rebote.
+        objetivo_x = signo * hw * self.rng.uniform(0.03, 0.30)
         objetivo_z = -(self.rng.uniform(5.5, 10.5) * self.lado)
 
+        # EL ANGULO SE CALCULA CONTRA UN LARGO NOMINAL DE VUELO (~13 m), no
+        # contra la distancia al objetivo. La direccion solo controla el
+        # LATERAL: el largo lo decide la fisica del golpe (velocidad,
+        # elevacion, rebote), que _apuntar no conoce. Con atan2(dx, dz) el
+        # mismo objetivo lateral daba un angulo 2-3 veces mayor cuando el
+        # objetivo estaba cerca (dz=5,5) que cuando estaba lejos (dz=16):
+        # medido, los 34+33 GORO de 243 puntos salian todos de golpes bajos
+        # (altura 0,59-0,62) con elevacion forzada, vuelo de 16-18 m y
+        # 27-38% de velocidad lateral. Con el largo nominal el lateral
+        # aterriza donde se apunta.
         dx = objetivo_x - self.x
         dz = objetivo_z - self.z
-        ang = math.atan2(dx, dz)
+        ang = math.atan2(dx, -13.0 * self.lado)
+
+        # TOPE DE ANGULO LATERAL. La medida del original (89% de la
+        # velocidad en profundidad, 11% lateral = 6,3 grados) describe
+        # golpes casi rectos; sin tope, un jugador escorado a un lado
+        # apuntaba a la esquina contraria con 17-25 grados y 29-42% de
+        # velocidad lateral. Medido con diag_ia.py: los GORO/WALL (pelota
+        # fuera por el costado) eran 63 de 275 puntos (23%). Con el tope en
+        # 12 grados el lanzamiento no puede irse de pista por el costado
+        # salvo por la dispersion.
+        eje = 0.0 if dz > 0 else math.pi
+        desv = (ang - eje + math.pi) % (2 * math.pi) - math.pi
+        tope = 0.21
+        ang = eje + max(-tope, min(tope, desv))
 
         # dispersion, mayor cuanto mas lejos esta el objetivo
         d = math.hypot(dx, dz)
@@ -403,36 +472,35 @@ class Player:
         objetivo se recalcula solo cuando cambia la situacion (la pelota
         cruza hacia nuestro lado, rebota, o el objetivo envejece).
 
-        intercepcion() devuelve (x, z, es_fondo). El punto de fondo es donde
-        rebota la pelota; si el jugador no llega a tiempo se juega el punto
-        de emergencia, que es el primer punto golpeable junto a la red.
+        intercepcion() ya devuelve un punto al que el jugador LLEGA con su
+        velocidad real, asi que aqui no hay que recortar nada. El recorte
+        del 22% era el parche a que intercepcion devolviera puntos
+        inalcanzables; medido con diag_ia.py dejaba al jugador a 2,28 m del
+        balon con 1,73 m de alcance (0 de 351 puntos con un solo frame en
+        alcance).
         """
         hw = court.half_width(partido.dobles)
         cruza_hacia_mi = (b.z + b.vz * 0.25) * self.lado > 0.0
         viejo = getattr(self, '_obj', None)
         edad = partido.t - getattr(self, '_obj_t', -99.0)
+        # ¿ha cambiado el sentido de la pelota? Con edad > 0.35 a secas, la
+        # espera se refrescaba cada frame mientras la pelota se alejaba
+        # (cruza == False) y, en el instante en que empezaba a venir, el
+        # objetivo seguia siendo la espera vieja 0.35 s mas. A 25 m/s son
+        # 8,7 m: medido con diag_ia.py, el que debia devolver arrancaba
+        # tarde, fijaba luego una "emergencia" corta junto a la red o una
+        # espera ya pasada y no llegaba NI UN FRAME a su alcance.
+        flanco = cruza_hacia_mi != getattr(self, '_obj_cruza', False)
 
-        if viejo is None or not cruza_hacia_mi or edad > 0.35:
-            obj = intercepcion(b, self.lado)
+        if viejo is None or not cruza_hacia_mi or edad > 0.35 or flanco:
+            # velocidad conservadora: VEL_BASE*vel da 5,1-7,6 m/s de tope,
+            # pero el jugador arranca parado y corrige la direccion; con el
+            # 90% del tope el punto que devuelve intercepcion se cumple.
+            obj = intercepcion(b, self.lado, self.x, self.z,
+                               VEL_BASE * self.vel * 0.9, 2.5,
+                               partido.surface)
             if obj is not None:
-                px, pz, fondo = obj
-                # si el punto de fondo esta demasiado lejos para llegar
-                # antes que la pelota, se juega el de emergencia
-                if fondo:
-                    dx = px - self.x
-                    dz = pz - self.z
-                    dist = math.hypot(dx, dz)
-                    # el jugador corre a 5.1 m/s
-                    t_llegada = dist / max(4.0, self.vel_actual)
-                    t_pelota = abs(pz - b.z) / max(4.0, abs(b.vz))
-                    # Si no llega al fondo, retrocede el objetivo lo justo
-                    # para no acabar pegado a la red: antes se.recortaba un
-                    # 55% y el receptor terminaba a 2 m de la cinta, desde
-                    # donde la devolucion se va a la red. Se deja el 78% del
-                    # camino y el resto se acepta como punto perdido.
-                    if t_llegada > t_pelota * 0.85:
-                        px, pz = px - dx * 0.22, pz - dz * 0.22
-                self._obj = (px, pz)
+                self._obj = (obj[0], obj[1])
                 self._obj_t = partido.t
             elif not cruza_hacia_mi:
                 # Posicion de espera: DETRAS de la linea de servicio, y
@@ -450,6 +518,7 @@ class Player:
                 self._obj_t = partido.t
             # si cruza hacia mi pero aun no hay punto valido, se conserva el
             # objetivo anterior: es mejor commitirse que perseguir la pelota
+            self._obj_cruza = cruza_hacia_mi
             viejo = getattr(self, '_obj', None)
 
         px, pz = viejo if viejo else (0.0, 10.6 * self.lado)
@@ -498,8 +567,10 @@ def dt_safe() -> float:
 
 
 # ----------------------------------------------------------------------
-def intercepcion(b, lado: int, max_t: float = 2.5):
-    """Donde va a jugar este jugador. Devuelve (x, z) o None.
+def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
+                 v_jug: float = 4.4, max_t: float = 2.5,
+                 superficie=None):
+    """Donde va a jugar este jugador. Devuelve (x, z, es_fondo) o None.
 
     ANTES devolvia el PRIMER punto del vuelo que caia en el lado del jugador
     a una altura golpeable. Eso sonaba bien pero hacia que la IA jugase
@@ -508,40 +579,64 @@ def intercepcion(b, lado: int, max_t: float = 2.5):
     salia con el grupo KYOUTUU (que es el de cerca de la red) y el angulo
     lateral de salida se iba a 48 grados.
 
-    Ahora se devuelven DOS candidatos y se elige el profundo:
-      - fondo: donde rebota la pelota en el campo del jugador, que es donde
-        se juega de verdad
-      - emergencia: el primer punto golpeable, para cuando el fondo no da
-        tiempo
-    La simulacion replica la fisica de ball.py (gravedad + drag + rebote).
+    DESPUES se devolvian dos candidatos fijos (fondo y emergencia) y el
+    llamante recortaba el 22% del camino si no llegaba. Tampoco servia,
+    porque NADIE comprobaba si el jugador llegaba: medido con diag_ia.py,
+    el que debia devolver no estaba ni un frame en su alcance en 0 de 351
+    puntos (distancia minima mediana 2,28 m contra 1,73 m de alcance). El
+    objetivo solia ser una "emergencia" junto a la red cuando la pelota ya
+    estaba mas alla, o una espera vieja que no se recalculaba justo cuando
+    la pelota empezaba a venir.
 
-    Devuelve (x, z, es_fondo) para que el llamante sepa si va a深思 o no.
+    AHORA se simula el vuelo igual que ball.py (gravedad + drag + rebote) y
+    se recogen TODOS los puntos golpeables del lado del jugador -antes y
+    despues del rebote, cada uno con su tiempo de vuelo-. Se devuelve el
+    PRIMER punto al que el jugador LLEGA: distancia / velocidad <= tiempo
+    de vuelo. Si no llega a ninguno se devuelve el menos imposible (menor
+    t_llegada - t_pelota): correr a por el no cuesta nada y a veces se
+    llega por los pelos. Si no hay ningun punto golpeable se devuelve None
+    y el llamante usa la posicion de espera.
+
+    La altura de golpeo es la MISMA a la que la IA decide pegar. Antes
+    intercepcion() buscaba puntos desde 0.30 m y el golpe exigia 0.55: la
+    IA se colocaba para un contacto bajo y luego se negaba a pegarle ahi.
+    Medido: el sesgo del saque daba 0% en vez del 96% anterior, o sea al
+    reves, porque el receptor llegaba tarde a todas partes.
+
+    Devuelve (x, z, es_fondo) para que el llamante sepa si el punto es
+    antes o despues del rebote.
     """
     from .ball import AIR_RHO, AREA, BALL_R, CD, G, MASS
     kd = 0.5 * AIR_RHO * CD * AREA / MASS
 
+    # LAS MISMAS CONSTANTES DEL REBOTE REAL (ball._resolver_suelo), no
+    # otras. Antes este modelo usaba 0,78 de restitucion y 0,86 de
+    # friccion, mientras la pelota real usa las de la SUPERFICIE (dura
+    # 0,60 y friccion 1,0: el rebote NO frena lo horizontal). El punto de
+    # contacto previsto salia ~1,2 m corto y el jugador se colocaba detras
+    # de donde pasaba la pelota de verdad. Medido en Godot con
+    # tools/sondea_saque.gd, que ya usaba el modelo bueno: el saque entraba
+    # en el cuadro y nadie lo devolvia.
+    e = 0.60
+    fric = 1.0
+    spin_gain = 0.72
+    if superficie is not None:
+        e = superficie.restitution
+        fric = superficie.friction
+        spin_gain = superficie.spin_gain
+
     x, y, z = b.x, b.y, b.z
     vx, vy, vz = b.vx, b.vy, b.vz
+    spin = b.spin
     dt = 1 / 120
     pasos = int(max_t / dt)
+    v_jug = max(3.5, v_jug)
 
-    # El punto de fondo es DONDE SE GOLPEA la pelota, no donde rebota. Con
-    # la regla de altura minima (y > 0.55 m, para no pegarle en el suelo) la
-    # pelota rebota en -4.66 pero no es golpeable hasta z=-7.6: devolviendole
-    # el punto de rebote, el receptor se quedaba 2 m corto y la pelota se
-    # iba 15 m hasta el fondo. Medido: 117 de 120 puntos acababan sin que
-    # nadie devolviera el saque.
-    #
-    #   reboto = True en cuanto la pelota toca el suelo en NUESTRO campo
-    #   fondo  = primer punto posterior a ese rebote, a altura de golpeo
-    #
-    # Si la pelota no llega a rebotar en nuestro campo (una volea) se
-    # devuelve el punto de emergencia, que esta junto a la red.
-    emergencia = None
-    fondo = None
     reboto = False
-    rebote_vz = 0.0
-    for _ in range(pasos):
+    carrera = None      # (t_llegada - t_pelota, x, z, es_fondo) del menos
+                        # imposible cuando no llega a ninguno
+    for i in range(pasos):
+        t = (i + 1) * dt
         sp = math.sqrt(vx * vx + vy * vy + vz * vz)
         kk = kd * sp
         vx += -kk * vx * dt
@@ -550,35 +645,32 @@ def intercepcion(b, lado: int, max_t: float = 2.5):
         x += vx * dt
         y += vy * dt
         z += vz * dt
+        # el spin se enerva en vuelo, igual que en la pelota real
+        spin *= (1.0 - 0.35 * dt)
         if y <= BALL_R:
             y = BALL_R
             if z * lado > 0.5:
                 reboto = True
-            vy = -vy * 0.78
-            vx *= 0.86
-            vz *= 0.86
-            rebote_vz = vz
-        else:
-            # El objetivo tiene que ser a la MISMA altura a la que la IA
-            # decide pegar. Antes intercepcion() buscaba puntos desde 0.30 m
-            # y el golpe exigia 0.55: la IA se colocaba para un contacto bajo
-            # y luego se negaba a pegarle ahi. Medido: el sesgo del saque
-            # daba 0% en vez del 96% anterior, o sea al reves, porque el
-            # receptor llegaba tarde a todas partes.
-            if (fondo is None and reboto and z * lado > 0.30
-                    and ALT_MIN_CONTACTO <= y <= 1.75):
-                fondo = (x, z)
-            elif (emergencia is None and not reboto and z * lado > 0.30
-                    and ALT_MIN_CONTACTO <= y <= 1.75):
-                emergencia = (x, z)
+            vy = -vy * e
+            vx *= fric
+            vz *= fric
+            # topspin acelera hacia delante, backspin frena
+            if abs(vz) > 0.01:
+                vz += spin * 0.0022 * vz * 0.5
+            spin *= spin_gain
+            # pelota casi muerta: el punto ya no va a ningun sitio
+            if vy < 0.25 and abs(vz) < 0.4:
+                break
+        elif z * lado > 0.30 and ALT_MIN_CONTACTO <= y <= 1.75:
+            d = math.hypot(x - px, z - pz)
+            t_llegada = d / v_jug
+            if t_llegada <= t:
+                # llega: la simulacion va en orden de tiempo, asi que este
+                # es el PRIMER punto alcanzable del vuelo
+                return (x, z, reboto)
+            if carrera is None or t_llegada - t < carrera[0]:
+                carrera = (t_llegada - t, x, z, reboto)
 
-    # Si el rebote es muy lento ya no hay tiempo de llegar: mejor el punto de
-    # emergencia, que esta junto a la red, que quedarse a medio campo sin
-    # jugar la pelota.
-    if fondo is not None and abs(rebote_vz) > 3.0:
-        return (fondo[0], fondo[1], True)
-    if emergencia is not None:
-        return (emergencia[0], emergencia[1], False)
-    if fondo is not None:
-        return (fondo[0], fondo[1], True)
+    if carrera is not None:
+        return (carrera[1], carrera[2], carrera[3])
     return None

@@ -325,6 +325,25 @@ class Partido:
         #              elevacion, no menos.
         #   velocidad: si y solo si estas dentro de la pista. Desde detras de
         #              la linea de fondo se puede pegar fuerte.
+        # --- RAMPA DE VELOCIDAD DE RALLY (del prototipo)
+        #
+        # El prototipo sube la velocidad en cada golpe: de 11 a 15 px/frame con
+        # +0.5 por golpe, o sea +4.5% por golpe con tope. Eso es lo que hace
+        # que un rally largo se estire en vez de quedarse en un intercambio
+        # plano de golpes identicos. Aqui +3.5% por golpe con tope en 1.30.
+        #
+        # VA ANTES DEL TOPE DE ALCANCE, NO DESPUES. Aplicada despues, el tope
+        # calculaba el alcance con la velocidad sin rampar y la rampa sumaba
+        # hasta +30% a un golpe que ya estaba en el limite: a 1.3 el alcance
+        # crece un 69% y la pelota se iba 8.9 m de fondo. Medido: los OUT (D)
+        # salian con velocidad mediana 33.4 m/s, justo el tope de rampa
+        # (25.7 * 1.30) sobre el tope de alcance. El tope existe para que el
+        # golpe PUEDA ENTRAR: con la rampa por delante vuelve a hacer su
+        # trabajo, y la velocidad sigue subiendo en los golpes que tienen
+        # sitio de sobra.
+        self.rally = min(1.30, self.rally * 1.035)
+        sp *= self.rally
+
         d_red = abs(b.z)
         vy_in = b.vy
         dentro = d_red < court.BASELINE_HALF
@@ -373,15 +392,6 @@ class Partido:
                     max(0.0, v_y * v_y + 2 * g_ef * max(0.05, b.y)))) / g_ef
                 if alcance > espacio > 0.5:
                     sp *= math.sqrt(espacio / max(0.1, alcance))
-
-        # --- RAMPA DE VELOCIDAD DE RALLY (del prototipo)
-        #
-        # El prototipo sube la velocidad en cada golpe: de 11 a 15 px/frame con
-        # +0.5 por golpe, o sea +4.5% por golpe con tope. Eso es lo que hace
-        # que un rally largo se estire en vez de quedarse en un intercambio
-        # plano de golpes identicos. Aqui +3.5% por golpe con tope en 1.30.
-        self.rally = min(1.30, self.rally * 1.035)
-        sp *= self.rally
 
         b.vx = ux * sp * math.cos(la)
         b.vz = uz * sp * math.cos(la)

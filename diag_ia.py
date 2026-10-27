@@ -50,12 +50,32 @@ def jugar(n_partidos=6, dt=1 / 60, max_frames=60 * 60 * 6):
     # (posicionamiento) de "llego y no le pegaron" (puertas de la IA).
     pudo = [0] * 4
     dmin = [99.0] * 4
+    # por que no pego estando en alcance: en swing, caido (tras buceo) o
+    # buceando. Separar estos casos dice si la IA llega y se queda bloqueada.
+    pudo_swing = [0] * 4
+    pudo_caido = [0] * 4
+    pudo_dive = [0] * 4
+    buceos = [0] * 4          # buceos por vuelo y jugador
+    buceo_info = [[] for _ in range(4)]   # (dist, altura, vz) al bucear
+    prev_dive = [0.0] * 4
+    # ¿el buceo llega a golpear? Un buceo que no pega deja 0,9 s en el suelo
+    # y regala el punto: solo vale la pena si la tasa de exito es alta.
+    dives_tot = [0] * 4
+    dives_pego = [0] * 4
+    dives_fallo = [0] * 4
+    pend = [False] * 4
+    prev_swing = [0.0] * 4
 
     def _reiniciar_pudo():
         for i in range(4):
             pudo[i] = 0
             dmin[i] = 99.0
             donde_dmin[i] = None
+            pudo_swing[i] = 0
+            pudo_caido[i] = 0
+            pudo_dive[i] = 0
+            buceos[i] = 0
+            buceo_info[i] = []
 
     def al_rebotar_instr(self):
         b = self.ball.ball
@@ -142,6 +162,24 @@ def jugar(n_partidos=6, dt=1 / 60, max_frames=60 * 60 * 6):
             if p.estado == M.Estado.RALLY:
                 bph = p.ball.ball
                 for pl in p.jugadores:
+                    if pl.dive_t > 0 and prev_dive[pl.idx] <= 0:
+                        buceos[pl.idx] += 1
+                        dives_tot[pl.idx] += 1
+                        pend[pl.idx] = True
+                        buceo_info[pl.idx].append(
+                            (round(((bph.x - pl.x) ** 2
+                                    + (bph.z - pl.z) ** 2) ** 0.5, 2),
+                             round(bph.y, 2), round(bph.vz, 1)))
+                    if (pl.swing_t > prev_swing[pl.idx] + 0.1
+                            and pend[pl.idx]):
+                        dives_pego[pl.idx] += 1
+                        pend[pl.idx] = False
+                    if pl.dive_t <= 0 and prev_dive[pl.idx] > 0:
+                        if pend[pl.idx]:
+                            dives_fallo[pl.idx] += 1
+                            pend[pl.idx] = False
+                    prev_dive[pl.idx] = pl.dive_t
+                    prev_swing[pl.idx] = pl.swing_t
                     if not (0.55 <= bph.y <= 1.75
                             and bph.z * pl.lado > -0.5):
                         continue
@@ -149,9 +187,19 @@ def jugar(n_partidos=6, dt=1 / 60, max_frames=60 * 60 * 6):
                     if d < dmin[pl.idx]:
                         dmin[pl.idx] = d
                         donde_dmin[pl.idx] = (bph.x, bph.z, pl.x, pl.z)
-                    if (d <= pl.alcance_efectivo() and pl.swing_t <= 0
-                            and pl.caido <= 0):
-                        pudo[pl.idx] += 1
+                    # alcance nominal segun estado (alcance_efectivo da 0
+                    # caido y escondia el caso "llego pero estaba en el suelo")
+                    alc = (P.ALCANCE_BUCEO if pl.dive_t > 0
+                           else P.ALCANCE_RAQUETA) + P.RADIO_CUERPO
+                    if d <= alc:
+                        if pl.caido > 0:
+                            pudo_caido[pl.idx] += 1
+                        elif pl.swing_t > 0:
+                            pudo_swing[pl.idx] += 1
+                        elif pl.dive_t > 0:
+                            pudo_dive[pl.idx] += 1
+                        else:
+                            pudo[pl.idx] += 1
             if len(marcos) < 3:
                 bph = p.ball.ball
                 fila = [p.estado, round(bph.x, 1), round(bph.z, 1),
@@ -178,6 +226,11 @@ def jugar(n_partidos=6, dt=1 / 60, max_frames=60 * 60 * 6):
                     'rebotes': (list(rastros[ultimo['i']['r0']:])
                                 if ultimo['i'] else []),
                     'pudo': list(pudo),
+                    'pudo_swing': list(pudo_swing),
+                    'pudo_caido': list(pudo_caido),
+                    'pudo_dive': list(pudo_dive),
+                    'buceos': list(buceos),
+                    'buceo_info': [list(v) for v in buceo_info],
                     'dmin': list(dmin),
                     'dm': list(donde_dmin),
                     'reb1': dict(en_reb1),
@@ -255,6 +308,32 @@ def jugar(n_partidos=6, dt=1 / 60, max_frames=60 * 60 * 6):
         print(f'  frames en alcance (de quien no devolvio): '
               f'mediana={pudo_f_s[len(pudo_f_s)//2]}  '
               f'max={pudo_f_s[-1]}')
+        # ¿estaba bloqueado justo cuando llegaba?
+        for clave, etiqueta in (('pudo_swing', 'en swing'),
+                                ('pudo_caido', 'caido (tras buceo)'),
+                                ('pudo_dive', 'buceando')):
+            vals = [m[clave][i] for m, i in zip(ms, fallos)]
+            con = sum(1 for v in vals if v > 0)
+            print(f'  frames en alcance pero {etiqueta}: '
+                  f'{con} puntos ({100*con/len(ms):.0f}%), '
+                  f'max {max(vals)}')
+        # buceos
+        bus = [m['buceos'][i] for m, i in zip(ms, fallos)]
+        con_b = sum(1 for v in bus if v > 0)
+        infos = [t for m, i in zip(ms, fallos)
+                 for t in m['buceo_info'][i]]
+        print(f'  el que fallo BUCEO en {con_b}/{len(ms)} puntos '
+              f'({100*con_b/len(ms):.0f}%), total {sum(bus)} buceos')
+        if infos:
+            infos.sort()
+            print('  buceos (dist_al_bucear, altura, vz) mediana:',
+                  infos[len(infos) // 2], ' muestra:', infos[:6])
+        # exito GLOBAL del buceo (todos los jugadores, no solo el que fallo)
+        tot_b = sum(dives_tot)
+        if tot_b:
+            print(f'  BUCEOS en total: {tot_b}  pegaron: '
+                  f'{sum(dives_pego)} ({100*sum(dives_pego)/tot_b:.0f}%)  '
+                  f'fallaron: {sum(dives_fallo)}')
         if d_ok:
             print(f'  distancia minima al balon estando golpeable: '
                   f'mediana={d_ok[len(d_ok)//2]:.2f} m  '
@@ -332,7 +411,8 @@ def jugar(n_partidos=6, dt=1 / 60, max_frames=60 * 60 * 6):
         ancho = sum(1 for m in ms if abs(m['ball'][0]) > 4.12)
         print(f'    al llamar: fuera por LARGO {largo} ({100*largo/len(ms):.0f}%)'
               f'  por ANCHO {ancho} ({100*ancho/len(ms):.0f}%)  '
-              f'z_mediana={sorted(m["ball"][1] for m in ms)[len(ms)//2]:+.1f} m')
+              f'z_mediana={sorted(m["ball"][1] for m in ms)[len(ms)//2]:+.1f} m  '
+              f'x_mediana={sorted(m["ball"][0] for m in ms)[len(ms)//2]:+.1f} m')
         # contacto y sobrepaso: a que distancia de la red se pega y cuanto
         # se pasa la pelota de la linea de fondo
         czn = sorted(abs(m['ult']['cz']) for m in ms)
