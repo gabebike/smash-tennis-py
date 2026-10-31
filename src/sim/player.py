@@ -153,11 +153,14 @@ class Player:
         if self.caido > 0:
             return
         spd = VEL_BASE * self.vel
+        # La fuerza motriz debe vencer el FRENO para que la aceleracion efectiva sea ACEL.
+        # Con el '* 0.6' anterior (34*0.6 = 20.4 < FRENO 26.0), la friccion en update()
+        # cancelaba la aceleracion a 0 en el mismo frame y el personaje quedaba paralizado.
         if dx:
-            self.vx += (ACEL * dt_safe()) * dx * 0.6
+            self.vx += (ACEL + FRENO) * dt_safe() * float(dx)
             self.vx = max(-spd, min(spd, self.vx))
         if dz:
-            self.vz += (ACEL * dt_safe()) * dz * 0.6
+            self.vz += (ACEL + FRENO) * dt_safe() * float(dz)
             self.vz = max(-spd, min(spd, self.vz))
         self.dibujar_dpad = 0.12
 
