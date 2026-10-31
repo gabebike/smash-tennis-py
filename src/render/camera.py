@@ -320,11 +320,19 @@ class Camera:
     # ======================
     # QUE hace que vscroll cambie. Ahora se sabe que variable mirar, que es
     # una: ppu.mode7.vscroll. Antes no habia forma de encontrarlo.
-    # TOPES MEDIDOS, no puestos a ojo. pan_banda.py, dos sesiones distintas
-    # (noche t00001..t02400 y dura f2600..f4400): el lateral llega a -12 y +12
-    # y el vertical a -31 y +2, y los extremos se repiten en las dos series.
-    # Antes: -16/-16 y -26/+2.
-    PAN_X_MIN, PAN_X_MAX = -12.0, 12.0
+    # TOPES MEDIDOS, no puestos a ojo.
+    #
+    # LATERAL: pan_banda.py, dos sesiones (noche t00001..t02400 y dura
+    # f2600..f4400) fijaron -12/+12 y ese valor fue el punto de partida.
+    # Después, los 2.400 frames de m7probe (panos.csv, gameplay t0200..t1034)
+    # mostraron que dx llega hasta +28: racha de 18 frames por encima de +12
+    # (t0360..t0377, cima en t0365 con +28), con BG1 y modo 7 moviéndose
+    # juntas al 100,0 % contra t00401.  El -12 también estaba corto: el
+    # segmento post-intro (t1221..t2400) muestra dx en [-23, +1]; la racha
+    # 1402..1421 (X_BORDE a 106 px) llega a -23 sin ningún frame por debajo
+    # en los 2.400.  Con la propia fórmula (X_GANANCIA=1.2): (106-87)*1,2=22,8.
+    # Medición: panos.csv, commit f077fba (2026-10-18), camera.gd.
+    PAN_X_MIN, PAN_X_MAX = -23.0, 28.0
     PAN_Y_MIN, PAN_Y_MAX = -31.0, 2.0
 
     # POR QUE NO HAY ZONA MUERTA CENTRADA

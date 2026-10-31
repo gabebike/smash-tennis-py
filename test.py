@@ -241,7 +241,10 @@ check('no llega a 1,55 m de pie', not j.puede_alcanzar(j.x + 1.55, j.z, 1.0))
 check('si llega a 1,45 m de pie', j.puede_alcanzar(j.x + 1.45, j.z, 1.0))
 
 # el paneo, medido hasta sus limites (pan_ajuste.py y panebarrido2.py)
-check('PAN_X de -12 a +12 px', (CAM.PAN_X_MIN, CAM.PAN_X_MAX) == (-12.0, 12.0),
+# PAN_X medido en panos.csv (2.400 frames de m7probe): racha t0360..t0377
+# llega a +28 (cima t0365) y post-intro t1402..t1421 baja a -23.
+# Commit f077fba (2026-10-18) actualizó camera.gd; camera.py igualado ahora.
+check('PAN_X de -23 a +28 px', (CAM.PAN_X_MIN, CAM.PAN_X_MAX) == (-23.0, 28.0),
       f'{CAM.PAN_X_MIN}..{CAM.PAN_X_MAX}')
 check('PAN_Y de -31 a +2 px', (CAM.PAN_Y_MIN, CAM.PAN_Y_MAX) == (-31.0, 2.0),
       f'{CAM.PAN_Y_MIN}..{CAM.PAN_Y_MAX}')
