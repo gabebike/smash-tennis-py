@@ -186,13 +186,22 @@ class Player:
         d = math.hypot(bx - self.x, bz - self.z)
         return d <= r
 
-    def intentar_golpe(self, partido, boton: str) -> bool:
+    def intentar_golpe(self, partido, boton: str, dir_apuntado: float = -999.0) -> bool:
         if self.caido > 0 or self.swing_t > 0:
             return False
         b = partido.ball.ball
-        if not self.puede_alcanzar(b.x, b.z, b.y):
-            return False
         d = math.hypot(b.x - self.x, b.z - self.z)
+        alcance_max = ALCANCE_BUCEO + RADIO_CUERPO
+        if not self.puede_alcanzar(b.x, b.z, b.y):
+            if d <= alcance_max and b.y >= ALT_MIN_CONTACTO and b.y <= 1.40 and self.dive_t <= 0.0:
+                self.bucear()
+            else:
+                return False
+        # Asistencia de posicionamiento / magnetismo al golpear:
+        if d > 0.10:
+            self.x += (b.x - self.x) * 0.35
+            self.z += (b.z - self.z) * 0.35
+            d = math.hypot(b.x - self.x, b.z - self.z)
         alcance = self.alcance_efectivo()
         # sweet spot: cerca del centro de la zona de golpe. El rango es
         # estrecho (0.94..1.00) porque el valor de la tabla de golpes ES la
@@ -200,7 +209,9 @@ class Player:
         # de la velocidad en el sweet spot, con lo que el mismo golpe salia a
         # 9.6 m/s cuando la tabla decia 17.
         rel = d / max(alcance, 0.01)
-        idx = partido.golpear(self, boton, self.dir_actual,
+        dir_final = dir_apuntado if dir_apuntado != -999.0 else self.dir_actual
+        self.dir_actual = dir_final
+        idx = partido.golpear(self, boton, dir_final,
                               potencia_extra=0.94 + 0.06 * (1.0 - min(1.0, rel)))
         self.swing_t = 0.30
         self.bucle_swing = 0.22
