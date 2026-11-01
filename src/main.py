@@ -246,11 +246,11 @@ def main():
                     return
                 if e.key == pygame.K_F1:
                     pausa = not pausa
-                if e.key == pygame.K_j:
+                if e.key in (pygame.K_j, pygame.K_z):
                     p.get(0).intentar_golpe(p, 'A')
-                if e.key == pygame.K_k:
+                if e.key in (pygame.K_k, pygame.K_x):
                     p.get(0).intentar_golpe(p, 'B')
-                if e.key == pygame.K_l:
+                if e.key in (pygame.K_l, pygame.K_c):
                     p.get(0).intentar_golpe(p, 'X')
                 if e.key == pygame.K_SPACE:
                     # Mismo esquema que Main._controlar en Godot: en espera
