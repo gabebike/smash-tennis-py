@@ -193,13 +193,13 @@ class Player:
         d = math.hypot(b.x - self.x, b.z - self.z)
         alcance_max = ALCANCE_BUCEO + RADIO_CUERPO
         if not self.puede_alcanzar(b.x, b.z, b.y):
-            if self.ia != IA_HUMANO and d <= alcance_max and b.y >= ALT_MIN_CONTACTO and b.y <= 1.40 and self.dive_t <= 0.0:
+            if not self.humano and d <= alcance_max and b.y >= ALT_MIN_CONTACTO and b.y <= 1.40 and self.dive_t <= 0.0:
                 self.bucear()
             return False
         # Asistencia de posicionamiento / magnetismo al golpear:
         # Solo para la IA. Para el humano respetamos su posicion lateral (x)
         # para permitir posicionarse a la izquierda o derecha de la bola y cruzarla.
-        if self.ia != IA_HUMANO:
+        if not self.humano:
             if d > 0.10:
                 self.x += (b.x - self.x) * 0.35
                 self.z += (b.z - self.z) * 0.35
