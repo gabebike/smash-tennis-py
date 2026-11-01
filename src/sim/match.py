@@ -213,7 +213,8 @@ class Partido:
         cerca_red = abs(b.z) < 3.4
         tras_red = (b.z * jugador.lado) < 0
         diestro = (jugador.arm == 1)
-        if (b.x - jugador.x) * (1 if diestro else -1) < 0:
+        dx_rel = (b.x - jugador.x) * float(jugador.lado)
+        if dx_rel * (1 if diestro else -1) < 0:
             diestro = not diestro
 
         idx = shots.elegir_indice(alt_rel, tras_red, diestro, boton,
