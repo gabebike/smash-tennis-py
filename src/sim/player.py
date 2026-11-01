@@ -97,6 +97,8 @@ class Player:
         self.bucle_swing = 0.0
         self.dive_t = 0.0
         self.caido = 0.0
+        self.buffer_pot = 1.0
+        self._saque_lado_x = 1.0
         self.dir_actual = 0.0
         self.dibujar_dpad = 0.0
         self.puntos = 0
@@ -126,11 +128,24 @@ class Player:
         self.y += self.vy if hasattr(self, 'vy') else 0.0
         self.z += self.vz * dt
 
-        # limites: no cruzar la red
+        # limites: no cruzar la red y respetar reglas de saque
         hw = court.half_width(partido.dobles)
         lim = court.BASELINE_HALF + 0.9
         self.x = max(-hw - 1.1, min(hw + 1.1, self.x))
-        if self.lado > 0:
+        if self.en_saque:
+            self.z = (court.BASELINE_HALF + 0.35) * float(self.lado)
+            self.vz = 0.0
+            if getattr(self, '_saque_lado_x', 1.0) > 0.0:
+                self.x = max(0.20, min(hw - 0.25, self.x))
+            else:
+                self.x = max(-hw + 0.25, min(-0.20, self.x))
+            partido.ball.ball.x = self.x
+            partido.ball.ball.z = self.z - float(self.lado) * 0.35
+            partido.ball.ball.y = 0.90
+            partido.ball.ball.vx = 0.0
+            partido.ball.ball.vy = 0.0
+            partido.ball.ball.vz = 0.0
+        elif self.lado > 0:
             self.z = max(0.35, min(lim, self.z))
         else:
             self.z = max(-lim, min(-0.35, self.z))
@@ -152,6 +167,8 @@ class Player:
     def mover(self, dx: int, dz: int, partido):
         if self.caido > 0:
             return
+        if self.en_saque:
+            dz = 0
         spd = VEL_BASE * self.vel
         # La fuerza motriz debe vencer el FRENO para que la aceleracion efectiva sea ACEL.
         # Con el '* 0.6' anterior (34*0.6 = 20.4 < FRENO 26.0), la friccion en update()
@@ -186,7 +203,7 @@ class Player:
         d = math.hypot(bx - self.x, bz - self.z)
         return d <= r
 
-    def intentar_golpe(self, partido, boton: str, dir_apuntado: float = -999.0) -> bool:
+    def intentar_golpe(self, partido, boton: str, dir_apuntado: float = -999.0, potencia_extra: float = 1.0) -> bool:
         if self.caido > 0 or self.swing_t > 0:
             return False
         b = partido.ball.ball
@@ -214,7 +231,7 @@ class Player:
         dir_final = dir_apuntado if dir_apuntado != -999.0 else self.dir_actual
         self.dir_actual = dir_final
         idx = partido.golpear(self, boton, dir_final,
-                              potencia_extra=0.94 + 0.06 * (1.0 - min(1.0, rel)))
+                              potencia_extra=(0.94 + 0.06 * (1.0 - min(1.0, rel))) * potencia_extra)
         self.swing_t = 0.30
         self.bucle_swing = 0.22
         return idx is not None
@@ -228,13 +245,14 @@ class Player:
     def ai_serve_setup(self, partido):
         """Colocarse en posicion de saque y, si ya esta, lanzar el toss."""
         from .match import Estado
-        cx, cz = court.service_center(self.lado > 0, partido.dobles)
-        self.x += (cx - self.x) * 0.12
-        self.z += (cz - self.z) * 0.12
-        if abs(self.x - cx) < 0.30 and abs(self.z - cz) < 0.30:
-            # contador propio para no depender de la probabilidad por frame
+        hw = court.half_width(partido.dobles)
+        target_x = getattr(self, '_saque_lado_x', 1.0) * (hw * 0.38)
+        target_z = (court.BASELINE_HALF + 0.35) * float(self.lado)
+        self.x += (target_x - self.x) * 0.15
+        self.z = target_z
+        if abs(self.x - target_x) < 0.20:
             self._serve_ready = getattr(self, '_serve_ready', 0) + 1
-            if self._serve_ready > 20:
+            if self._serve_ready > 25:
                 partido.lanzar_toss(self)
 
     def ia(self, dt: float, partido):
@@ -476,81 +494,46 @@ class Player:
         return ang
 
     def ai_posicionar(self, dt: float, partido, b):
-        """Colocarse para interceptar la pelota en su lado.
-
-        Antes apuntaba al punto de caida con un sesgo del 18% al centro, lo
-        que garantizaba llegar corto: la pelota ya habia rebotado y el
-        receptor no podia devolverla.
-
-        Lo que faltaba ademas era FIJAR el objetivo. recalculando
-        intercepcion() cada frame el punto va moviendose con la pelota y el
-        jugador se queda oscilando sin llegar a ninguna parte. Ahora el
-        objetivo se recalcula solo cuando cambia la situacion (la pelota
-        cruza hacia nuestro lado, rebota, o el objetivo envejece).
-
-        intercepcion() ya devuelve un punto al que el jugador LLEGA con su
-        velocidad real, asi que aqui no hay que recortar nada. El recorte
-        del 22% era el parche a que intercepcion devolviera puntos
-        inalcanzables; medido con diag_ia.py dejaba al jugador a 2,28 m del
-        balon con 1,73 m de alcance (0 de 351 puntos con un solo frame en
-        alcance).
-        """
         hw = court.half_width(partido.dobles)
-        cruza_hacia_mi = (b.z + b.vz * 0.25) * self.lado > 0.0
+        viene_a_mi = (b.vz * float(self.lado)) > 0.2
         viejo = getattr(self, '_obj', None)
         edad = partido.t - getattr(self, '_obj_t', -99.0)
-        # ¿ha cambiado el sentido de la pelota? Con edad > 0.35 a secas, la
-        # espera se refrescaba cada frame mientras la pelota se alejaba
-        # (cruza == False) y, en el instante en que empezaba a venir, el
-        # objetivo seguia siendo la espera vieja 0.35 s mas. A 25 m/s son
-        # 8,7 m: medido con diag_ia.py, el que debia devolver arrancaba
-        # tarde, fijaba luego una "emergencia" corta junto a la red o una
-        # espera ya pasada y no llegaba NI UN FRAME a su alcance.
-        flanco = cruza_hacia_mi != getattr(self, '_obj_cruza', False)
+        flanco = viene_a_mi != getattr(self, '_obj_cruza', False)
 
-        if viejo is None or not cruza_hacia_mi or edad > 0.35 or flanco:
-            # velocidad conservadora: VEL_BASE*vel da 5,1-7,6 m/s de tope,
-            # pero el jugador arranca parado y corrige la direccion; con el
-            # 90% del tope el punto que devuelve intercepcion se cumple.
-            obj = intercepcion(b, self.lado, self.x, self.z,
-                               VEL_BASE * self.vel * 0.9, 2.5,
-                               partido.surface)
-            if obj is not None:
-                self._obj = (obj[0], obj[1])
+        if viejo is None or not viene_a_mi or edad > 0.18 or flanco:
+            if viene_a_mi:
+                obj = intercepcion(b, self.lado, self.x, self.z,
+                                   VEL_BASE * self.vel * 0.95, 2.5,
+                                   partido.surface)
+                if obj is not None:
+                    self._obj = (obj[0], obj[1])
+                    self._obj_t = partido.t
+                else:
+                    vz_safe = b.vz if abs(b.vz) > 1.0 else (float(self.lado) * 16.0)
+                    t_est = max(0.1, (float(self.lado) * 9.5 - b.z) / vz_safe)
+                    px_est = max(-hw, min(hw, b.x + b.vx * t_est))
+                    self._obj = (px_est, 9.5 * float(self.lado))
+                    self._obj_t = partido.t
+            else:
+                self._obj = (max(-hw * 0.5, min(hw * 0.5, b.x * 0.25)),
+                             10.4 * float(self.lado))
                 self._obj_t = partido.t
-            elif not cruza_hacia_mi:
-                # Posicion de espera: DETRAS de la linea de servicio, y
-                # casi en su propia linea de fondo.
-                #
-                # Medido: con el receptor a 7.2 m de la red el sesgo del
-                # saque era del 88-100%: no devolvia NUNCA. No es que pegase
-                # mal, es que no llegaba. El saque rebota en z=-4.66 y a
-                # partir de ahi la pelota va a 18.6 m/s alejandose; llega a
-                # 1.2 m de altura en z=-12.5, y el jugador tendria que
-                # recorrer 5 m en medio segundo, o sea 10 m/s, cuando corre
-                # a 5.1. Estando a 10.6 m le sale al paso.
-                self._obj = (max(-hw - 0.4, min(hw + 0.4, b.x * 0.30)),
-                             10.6 * self.lado)
-                self._obj_t = partido.t
-            # si cruza hacia mi pero aun no hay punto valido, se conserva el
-            # objetivo anterior: es mejor commitirse que perseguir la pelota
-            self._obj_cruza = cruza_hacia_mi
+            self._obj_cruza = viene_a_mi
             viejo = getattr(self, '_obj', None)
 
-        px, pz = viejo if viejo else (0.0, 10.6 * self.lado)
+        px, pz = viejo if viejo else (0.0, 10.4 * float(self.lado))
         px = max(-hw - 0.4, min(hw + 0.4, px))
         if pz * self.lado < 0.35:
-            pz = 0.8 * self.lado
+            pz = 0.8 * float(self.lado)
 
         dx = px - self.x
         dz = pz - self.z
         d = math.hypot(dx, dz)
-        if d > 0.25:
-            # acelerar con mas fuerza cuanto mas lejos este el objetivo:
-            # sin esto el jugador se queda corto en los golpes largos
-            prisa = min(1.0, d / 2.5)
-            self.vx += (dx / d) * ACEL * dt * (0.6 + 0.9 * prisa)
-            self.vz += (dz / d) * ACEL * dt * (0.6 + 0.9 * prisa)
+        if d > 0.10:
+            prisa = max(0.25, min(1.0, d / 2.0))
+            fuerza = FRENO + ACEL * prisa
+            self.vx += (dx / d) * fuerza * dt
+            self.vz += (dz / d) * fuerza * dt
             spd = VEL_BASE * self.vel
             self.vx = max(-spd, min(spd, self.vx))
             self.vz = max(-spd, min(spd, self.vz))

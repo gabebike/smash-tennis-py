@@ -149,43 +149,45 @@ class Partido:
     # ------------------------------------------------------------------
     def preparar_saque(self):
         srv = self.get(self.serve_index)
-        cx, cz = court.service_center(srv.lado > 0, self.dobles)
-        # la pelota se coloca en el punto de saque
-        self.ball.ball.x, self.ball.ball.z = cx, cz
-        self.ball.ball.y = BALL_R
-        self.ball.ball.vx = self.ball.ball.vy = self.ball.ball.vz = 0.0
-        self.ball.ball.spin = 0.0
-        self.ball.ball.bounces = 0
-        self.ball.ball.in_play = False
-        # el servidor se coloca DETRAS de la pelota, en su linea de saque.
-        # Si no lo hacemos aqui, la IA tarda decenas de frames en situarse
-        # y el saque automatico nunca ocurre.
-        srv.x = cx - srv.lado * 0.0
-        srv.z = cz - srv.lado * 0.95
+        total_pts = 0
+        if len(self.equipos) >= 2:
+            total_pts = self.equipos[0].puntos_set + self.equipos[1].puntos_set
+        lado_deuce = (total_pts % 2 == 0)
+        signo_x = 1.0 if lado_deuce else -1.0
+        hw = court.half_width(self.dobles)
+        x_saque = signo_x * (hw * 0.38)
+        z_saque = (court.BASELINE_HALF + 0.35) * float(srv.lado)
+
+        srv.x = x_saque
+        srv.z = z_saque
         srv.vx = srv.vz = 0.0
         srv.swing_t = 0.0
         srv.caido = 0.0
-        # EL ORDEN IMPORTA (paridad con match.gd): el bucle de abajo pone
-        # en_saque = False a TODOS, asi que srv.en_saque = True tiene que
-        # ir DESPUES. Antes iba antes y el flag quedaba siempre False.
+        srv._saque_lado_x = signo_x
+
+        b = self.ball.ball
+        b.x = srv.x
+        b.z = srv.z - float(srv.lado) * 0.35
+        b.y = 0.90
+        b.vx = b.vy = b.vz = 0.0
+        b.spin = 0.0
+        b.bounces = 0
+        b.in_play = False
+
+
         for p in self.jugadores:
             p.en_saque = False
-            p._serve_ready = 0      # reiniciar la espera del saque
+            p.sacando = False
+            p._serve_ready = 0
         srv.en_saque = True
-        self.rally = 1.0             # la rampa de velocidad es por punto
+        self.rally = 1.0
         self.estado = Estado.ESPERA_SAQUE
 
     def lanzar_toss(self, jugador: Player):
-        # La pelota se lanza POR DEBAJO del servidor, en su campo. Antes solo
-        # se le ponia la altura y se conservaba la posicion: el Ball() nace en
-        # z=-3.0, o sea al otro lado de la red, y como service_center devuelve
-        # ahora el fondo de pista (z=+-12.24) el servidor acababa "golpeando"
-        # una pelota que tenia 15 m mas alla. Con eso el saque salia hacia
-        # atras y el punto se acababa en el primer rebote.
         b = self.ball.ball
         b.x = jugador.x
-        b.y = BALL_R
-        b.z = jugador.z
+        b.y = 0.90
+        b.z = jugador.z - float(jugador.lado) * 0.35
         b.vx = b.vy = b.vz = 0.0
         # velocidad de lanzamiento para que el apex sea el del saque, 2.85 m.
         #
