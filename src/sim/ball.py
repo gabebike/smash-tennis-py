@@ -57,6 +57,8 @@ class Ball:
     vy: float = 0.0
     vz: float = 0.0
     spin: float = 0.0          # rad/s, positivo = topspin
+    g1: float = G
+    g2: float = G
     alive: bool = True
     bounces: int = 0
     last_bounce_side: float = 0.0   # z del ultimo rebote
@@ -116,8 +118,9 @@ class BallSim:
             self._net_skip -= 1
         s = self.surface
 
-        # --- gravedad
-        ay = -G
+        # --- gravedad por tramos de la ROM (§26.3 de HALLAZGOS.md)
+        cur_g = b.g1 if b.vy >= 0.0 else b.g2
+        ay = -cur_g
 
         # --- drag cuadratico:  F = -0.5*rho*Cd*A*|v| * v
         sp = b.speed()

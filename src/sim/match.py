@@ -25,6 +25,16 @@ from .ball import BallSim, BALL_R
 from .player import Player, IA_JUGADOR
 
 
+GRAVEDADES_ROM = [
+    (52.0, 20.0), (25.0, 28.0), (25.0, 25.0), (27.0, 28.0),
+    (21.0, 43.0), (64.0, 64.0), (45.0, 40.0), (56.0, 56.0),
+    (22.0, 32.0), (3.0, 56.0), (2.0, 52.0), (1.0, 24.0),
+    (25.0, 25.0), (22.0, 30.0), (5.0, 21.0), (5.0, 52.0),
+    (14.0, 14.0), (14.0, 31.0), (20.0, 31.0), (17.0, 32.0),
+    (34.0, 34.0), (54.0, 54.0), (61.0, 61.0), (75.0, 75.0),
+]
+
+
 class Estado(Enum):
     ESPERA_SAQUE = 'espera_saque'
     TOSS = 'toss'
@@ -408,6 +418,9 @@ class Partido:
         b.vy = sp * math.sin(la) + b.vy * 0.18
         spin_signo = -1.0 if boton == 'B' else 1.0
         b.spin = spin_signo * abs(sh.spin) * (1.0 + 0.45 * (jugador.ch.spin - 0.85))
+        g_par = GRAVEDADES_ROM[idx % 24]
+        b.g1 = g_par[0] * (court.G_JUEGO / 32.0)
+        b.g2 = g_par[1] * (court.G_JUEGO / 32.0)
         b.alive = True
         b.bounces = 0
         b.crossed_net = False
