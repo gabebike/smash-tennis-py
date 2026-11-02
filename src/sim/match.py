@@ -400,6 +400,11 @@ class Partido:
                     if sp > 1.0 and (nuevo_sp * math.sin(la) + vy_in * 0.18) >= (vy_fin if vy_fin > 0 else 0):
                         sp = nuevo_sp
 
+        # Impacto preciso con la raqueta: alinear la pelota con el punto de contacto
+        r_impacto = jugador.pos_raqueta(b.x, b.z)
+        b.x = r_impacto[0] * 0.65 + b.x * 0.35
+        b.z = r_impacto[2] * 0.65 + b.z * 0.35
+
         b.vx = ux * sp * math.cos(la)
         b.vz = uz * sp * math.cos(la)
         b.vy = sp * math.sin(la) + b.vy * 0.18

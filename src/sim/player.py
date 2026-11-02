@@ -200,12 +200,35 @@ class Player:
             return ALCANCE_BUCEO + RADIO_CUERPO
         return ALCANCE_RAQUETA + RADIO_CUERPO
 
-    def puede_alcanzar(self, bx: float, bz: float, by: float) -> bool:
+    def pos_raqueta(self, bx: float, bz: float) -> tuple[float, float, float]:
+        diestro = (self.arm == 1)
+        dx_rel = (bx - self.x) * float(self.lado)
+        es_forehand = (dx_rel * (1.0 if diestro else -1.0) >= 0.0)
+        if self.sacando or self.en_saque:
+            r_x = self.x + (0.30 if diestro else -0.30) * float(self.lado)
+            r_z = self.z - 0.25 * float(self.lado)
+            r_y = 2.45
+        elif self.dive_t > 0:
+            r_x = self.x + (1.20 if es_forehand else -1.20) * float(self.lado)
+            r_z = self.z - 0.85 * float(self.lado)
+            r_y = 0.45
+        else:
+            offset_lat = 0.72 if es_forehand else -0.68
+            r_x = self.x + offset_lat * float(self.lado)
+            r_z = self.z - 0.22 * float(self.lado)
+            r_y = 1.05
+        return (r_x, r_y, r_z)
+
+    def puede_alcanzar(self, bx: float, bz: float, by: float = 1.0) -> bool:
         if self.caido > 0:
             return False
         r = self.alcance_efectivo()
         d = math.hypot(bx - self.x, bz - self.z)
-        return d <= r
+        if d > r:
+            return False
+        h_max = 2.85 if (self.sacando or self.en_saque or abs(bz) < 3.5) else 2.15
+        h_min = 0.20 if self.dive_t > 0 else (ALT_MIN_CONTACTO * 0.70 if abs(bz) < 3.2 else ALT_MIN_CONTACTO)
+        return by >= h_min and by <= h_max
 
     def intentar_golpe(self, partido, boton: str, dir_apuntado: float = -999.0, potencia_extra: float = 1.0) -> bool:
         if self.caido > 0 or self.swing_t > 0:
@@ -220,21 +243,26 @@ class Player:
                 if d <= alcance_max + 0.50 and b.y >= ALT_MIN_CONTACTO and b.y <= 1.65 and self.dive_t <= 0.0:
                     self.bucear(b.x, b.z)
                 return False
-        # Asistencia de posicionamiento / magnetismo al golpear:
-        # Solo para la IA. Para el humano respetamos su posicion lateral (x)
-        # para permitir posicionarse a la izquierda o derecha de la bola y cruzarla.
+        # Precision del impacto: distancia relativa al sweet spot de la raqueta
+        r_pos = self.pos_raqueta(b.x, b.z)
+        d_raqueta = math.hypot(b.x - r_pos[0], b.z - r_pos[2])
+        sweet_factor = max(0.85, min(1.0, 1.0 - (d_raqueta / max(0.85, self.alcance_efectivo())) * 0.15))
+
+        # Asistencia de posicionamiento al golpear:
+        # Ajusta hacia el punto donde la raqueta conecta limpiamente con la bola
         if not self.humano:
-            if d > 0.10:
-                self.x += (b.x - self.x) * 0.35
-                self.z += (b.z - self.z) * 0.35
-                d = math.hypot(b.x - self.x, b.z - self.z)
+            r_target_x = b.x - (0.68 if (self.arm == 1) == ((b.x - self.x) * float(self.lado) >= 0.0) else -0.68) * float(self.lado)
+            r_target_z = b.z + 0.20 * float(self.lado)
+            self.x += (r_target_x - self.x) * 0.35
+            self.z += (r_target_z - self.z) * 0.35
+            d = math.hypot(b.x - self.x, b.z - self.z)
         alcance = self.alcance_efectivo()
         rel = d / max(alcance, 0.01)
         self.ultimo_fue_alcance = (rel > 0.65 or self.dive_t > 0.0)
         dir_final = dir_apuntado if dir_apuntado != -999.0 else self.dir_actual
         self.dir_actual = dir_final
         idx = partido.golpear(self, boton, dir_final,
-                              potencia_extra=(0.94 + 0.06 * (1.0 - min(1.0, rel))) * potencia_extra)
+                              potencia_extra=(0.94 + 0.06 * (1.0 - min(1.0, rel))) * potencia_extra * sweet_factor)
         self.swing_t = 0.30
         self.bucle_swing = 0.22
         return idx is not None
@@ -514,7 +542,12 @@ class Player:
                                    VEL_BASE * self.vel * 0.95, 2.5,
                                    partido.surface)
                 if obj is not None:
-                    self._obj = (obj[0], obj[1])
+                    bx_obj = float(obj[0])
+                    bz_obj = float(obj[1])
+                    diestro = (self.arm == 1)
+                    es_forehand = ((bx_obj - self.x) * float(self.lado) * (1.0 if diestro else -1.0) >= 0.0)
+                    r_offset = (0.68 if es_forehand else -0.68) * float(self.lado)
+                    self._obj = (bx_obj - r_offset, bz_obj + 0.20 * float(self.lado))
                     self._obj_t = partido.t
                 else:
                     vz_safe = b.vz if abs(b.vz) > 1.0 else (float(self.lado) * 16.0)
