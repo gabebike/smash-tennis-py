@@ -275,7 +275,7 @@ class Partido:
         # y -12.47 m y la linea de fondo esta en -11.885. Con +-6% entra
         # siempre. diag_tabla.py prueba los tres extremos.
         pot_val = jugador.ch.serve if jugador.sacando else jugador.ch.power
-        fuerza = 1.0 + 0.45 * (pot_val - 0.85)
+        fuerza = 0.82 + 0.38 * ((pot_val - 0.70) / 0.28)
         sp = sh.speed * fuerza * self.surface.speed_mul * potencia_extra
         if b.speed() > 34:
             sp *= 0.82          # si venia muy rapido, sale mas lento
@@ -364,63 +364,49 @@ class Partido:
         self.rally = min(1.30, self.rally * 1.035)
         sp *= self.rally
 
+        g_par = GRAVEDADES_ROM[idx % 24]
+        g1 = min(48.0, max(16.0, g_par[0] * (court.G_JUEGO / 32.0)))
+        g2 = min(48.0, max(16.0, g_par[1] * (court.G_JUEGO / 32.0)))
+
         d_red = abs(b.z)
         vy_in = b.vy
         dentro = d_red < court.BASELINE_HALF
-        g_ef = court.G_JUEGO
+        g_ef = g1
+        vy_fin = 0.0
+
         for _vuelta in range(3):
             if sp > 1.0:
                 vh = max(4.0, sp * math.cos(la))
-                # d_red puede ser 0 si la pelota esta justo en el plano de
-                # la red: sin este minimo el tiempo a la red sale 0 y hay
-                # division por cero (la IA golpea ahi).
                 d_t = max(0.35, min(d_red, 20.0))
                 t_red = d_t / vh
-                # La x hay que proyectarla en el sentido de marcha: hacia +z
-                # suma, hacia -z resta. Antes se sumaba siempre.
                 x_red = b.x + ux * d_t * (1.0 if uz >= 0 else -1.0)
-                # Gravedad EFECTIVA: el topspin (Magnus) anade caida. Con 40
-                # rad/s y 24 m/s de avance son 2.1 m/s^2 extra, o sea un 21% mas
-                # de caida, y el margen de 28 cm no lo cubria. Medido: el
-                # golpe del lado lejano desde z=-12 m llegaba a la red a
-                # 0.48-0.79 m cuando el calculo predecía 1.06.
-                spin_ef = abs(sh.spin * (1.0 + 0.45 * (jugador.ch.spin - 0.85)))
-                g_ef = court.G_JUEGO + 0.0022 * spin_ef * vh
-                # velocidad vertical necesaria para pasar por encima
-                vy_nec = ((court.net_top_at(x_red) + 0.28 - b.y) / t_red
+                spin_ef = abs(sh.spin * (0.75 + 0.50 * (jugador.ch.spin - 0.75) / 0.20))
+                g_ef = g1 + 0.0022 * spin_ef * vh
+                vy_nec = ((court.net_top_at(x_red) + 0.38 - b.y) / t_red
                           + 0.5 * g_ef * t_red)
                 vy_fin = vy_nec - vy_in * 0.18
                 if vy_fin > 0:
-                    # tope de 50 grados: sin el, una pelota pegada a la
-                    # cinta a 0.3 m de altura pide 58 grados de elevacion
-                    # y sale un globo que cae en el mismo sitio
+                    if vy_fin > sp * 0.77:
+                        sp = vy_fin / 0.75
                     la = max(la, math.asin(min(0.77, vy_fin / sp)))
             if dentro:
-                # Espacio DISPONIBLE = hasta la linea de fondo DEL LADO
-                # CONTRARIO, no hasta la del propio. El fallo era
-                # "BASELINE_HALF - d_red": desde 5 m de la red eso da 6.9 m
-                # y cualquier golpe de fondo (13 m de alcance) se
-                # considered fuera, asi que la velocidad se aplastaba a
-                # ~19 m/s y ademas a 10 m/s desde cerca de la red. Con la
-                # suma, desde 5 m hay 16.2 m de pista y el golpe entra sin
-                # recorte: que es lo que se midio en el original (mediana
-                # 25.8 m/s, con la velocidad sin tocar).
                 espacio = court.BASELINE_HALF + max(0.35, d_red) - 0.7
                 v_h = sp * math.cos(la)
                 v_y = sp * math.sin(la) + vy_in * 0.18
                 alcance = v_h * (v_y + math.sqrt(
                     max(0.0, v_y * v_y + 2 * g_ef * max(0.05, b.y)))) / g_ef
                 if alcance > espacio > 0.5:
-                    sp *= math.sqrt(espacio / max(0.1, alcance))
+                    nuevo_sp = sp * math.sqrt(espacio / max(0.1, alcance))
+                    if sp > 1.0 and (nuevo_sp * math.sin(la) + vy_in * 0.18) >= (vy_fin if vy_fin > 0 else 0):
+                        sp = nuevo_sp
 
         b.vx = ux * sp * math.cos(la)
         b.vz = uz * sp * math.cos(la)
         b.vy = sp * math.sin(la) + b.vy * 0.18
         spin_signo = -1.0 if boton == 'B' else 1.0
-        b.spin = spin_signo * abs(sh.spin) * (1.0 + 0.45 * (jugador.ch.spin - 0.85))
-        g_par = GRAVEDADES_ROM[idx % 24]
-        b.g1 = g_par[0] * (court.G_JUEGO / 32.0)
-        b.g2 = g_par[1] * (court.G_JUEGO / 32.0)
+        b.spin = spin_signo * abs(sh.spin) * (0.75 + 0.50 * (jugador.ch.spin - 0.75) / 0.20)
+        b.g1 = g1
+        b.g2 = g2
         b.alive = True
         b.bounces = 0
         b.crossed_net = False

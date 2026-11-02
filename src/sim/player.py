@@ -170,7 +170,7 @@ class Player:
             return
         if self.en_saque:
             dz = 0
-        spd = VEL_BASE * self.vel
+        spd = VEL_BASE * (0.80 + 0.40 * (float(self.vel) - 0.75) / 0.15)
         # La fuerza motriz debe vencer el FRENO para que la aceleracion efectiva sea ACEL.
         # Con el '* 0.6' anterior (34*0.6 = 20.4 < FRENO 26.0), la friccion en update()
         # cancelaba la aceleracion a 0 en el mismo frame y el personaje quedaba paralizado.
@@ -291,7 +291,7 @@ class Player:
                 dz = objetivo_z - self.z
                 d = math.hypot(dx, dz)
                 if d > 0.12:
-                    spd = VEL_BASE * self.vel
+                    spd = VEL_BASE * (0.80 + 0.40 * (float(self.vel) - 0.75) / 0.15)
                     self.vx += (dx / d) * ACEL * dt * 0.6
                     self.vz += (dz / d) * ACEL * dt * 0.6
                     self.vx = max(-spd, min(spd, self.vx))
@@ -494,9 +494,11 @@ class Player:
         tope = 0.21
         ang = eje + max(-tope, min(tope, desv))
 
-        # dispersion, mayor cuanto mas lejos esta el objetivo
+        # dispersion, mayor cuanto mas lejos esta el objetivo y modulada por control
         d = math.hypot(dx, dz)
-        ang += self.rng.gauss(0.0, 0.018 + 0.0045 * d)
+        ctrl_val = float(getattr(self.ch, 'control', 0.85)) if hasattr(self.ch, 'control') else 0.85
+        ctrl_factor = min(1.40, max(0.65, 1.40 - 0.50 * ((ctrl_val - 0.70) / 0.26)))
+        ang += self.rng.gauss(0.0, (0.018 + 0.0045 * d) * ctrl_factor)
         return ang
 
     def ai_posicionar(self, dt: float, partido, b):
@@ -540,7 +542,7 @@ class Player:
             fuerza = FRENO + ACEL * prisa
             self.vx += (dx / d) * fuerza * dt
             self.vz += (dz / d) * fuerza * dt
-            spd = VEL_BASE * self.vel
+            spd = VEL_BASE * (0.80 + 0.40 * (float(self.vel) - 0.75) / 0.15)
             self.vx = max(-spd, min(spd, self.vx))
             self.vz = max(-spd, min(spd, self.vz))
         if abs(dz) > 0.15:
