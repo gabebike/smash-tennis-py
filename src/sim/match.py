@@ -264,7 +264,8 @@ class Partido:
         # rapidos se salgan de pista: con +-12%, el H-VOLLEY caia entre -11.99
         # y -12.47 m y la linea de fondo esta en -11.885. Con +-6% entra
         # siempre. diag_tabla.py prueba los tres extremos.
-        fuerza = 1.0 + 0.45 * (jugador.ch.power - 0.85)
+        pot_val = jugador.ch.serve if jugador.sacando else jugador.ch.power
+        fuerza = 1.0 + 0.45 * (pot_val - 0.85)
         sp = sh.speed * fuerza * self.surface.speed_mul * potencia_extra
         if b.speed() > 34:
             sp *= 0.82          # si venia muy rapido, sale mas lento
@@ -281,6 +282,12 @@ class Partido:
         # viejos eran de 3-7 grados, que es una pelota plana que se queda a
         # medio campo.
         vz_salida = sh.vz
+        if boton == 'X':
+            vz_salida = max(vz_salida, 11.2)
+            sp *= 0.75
+        elif boton == 'B' and potencia_extra <= 0.92:
+            sp *= 0.70
+            vz_salida = max(vz_salida * 0.85, 4.5)
         la = math.atan2(vz_salida, max(4.0, sp))
 
 # --- levantar el golpe si el jugador esta cerca de la red.
@@ -399,7 +406,8 @@ class Partido:
         b.vx = ux * sp * math.cos(la)
         b.vz = uz * sp * math.cos(la)
         b.vy = sp * math.sin(la) + b.vy * 0.18
-        b.spin = sh.spin * (1.0 + 0.45 * (jugador.ch.spin - 0.85))
+        spin_signo = -1.0 if boton == 'B' else 1.0
+        b.spin = spin_signo * abs(sh.spin) * (1.0 + 0.45 * (jugador.ch.spin - 0.85))
         b.alive = True
         b.bounces = 0
         b.crossed_net = False

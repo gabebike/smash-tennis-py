@@ -99,6 +99,7 @@ class Player:
         self.caido = 0.0
         self.buffer_pot = 1.0
         self._saque_lado_x = 1.0
+        self.ultimo_fue_alcance = False
         self.dir_actual = 0.0
         self.dibujar_dpad = 0.0
         self.puntos = 0
@@ -175,10 +176,13 @@ class Player:
         # cancelaba la aceleracion a 0 en el mismo frame y el personaje quedaba paralizado.
         if dx:
             self.vx += (ACEL + FRENO) * dt_safe() * float(dx)
-            self.vx = max(-spd, min(spd, self.vx))
         if dz:
             self.vz += (ACEL + FRENO) * dt_safe() * float(dz)
-            self.vz = max(-spd, min(spd, self.vz))
+        v_mag = math.hypot(self.vx, self.vz)
+        if v_mag > spd:
+            esc = spd / v_mag
+            self.vx *= esc
+            self.vz *= esc
         self.dibujar_dpad = 0.12
 
     def mirar(self, d: float):
@@ -228,6 +232,7 @@ class Player:
         # de la velocidad en el sweet spot, con lo que el mismo golpe salia a
         # 9.6 m/s cuando la tabla decia 17.
         rel = d / max(alcance, 0.01)
+        self.ultimo_fue_alcance = (rel > 0.65)
         dir_final = dir_apuntado if dir_apuntado != -999.0 else self.dir_actual
         self.dir_actual = dir_final
         idx = partido.golpear(self, boton, dir_final,
