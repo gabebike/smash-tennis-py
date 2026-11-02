@@ -214,9 +214,12 @@ class Player:
         d = math.hypot(b.x - self.x, b.z - self.z)
         alcance_max = ALCANCE_BUCEO + RADIO_CUERPO
         if not self.puede_alcanzar(b.x, b.z, b.y):
-            if not self.humano and d <= alcance_max and b.y >= ALT_MIN_CONTACTO and b.y <= 1.40 and self.dive_t <= 0.0:
-                self.bucear()
-            return False
+            if d <= alcance_max and b.y >= ALT_MIN_CONTACTO and b.y <= 1.65 and self.dive_t <= 0.0:
+                self.bucear(b.x, b.z)
+            else:
+                if d <= alcance_max + 0.50 and b.y >= ALT_MIN_CONTACTO and b.y <= 1.65 and self.dive_t <= 0.0:
+                    self.bucear(b.x, b.z)
+                return False
         # Asistencia de posicionamiento / magnetismo al golpear:
         # Solo para la IA. Para el humano respetamos su posicion lateral (x)
         # para permitir posicionarse a la izquierda o derecha de la bola y cruzarla.
@@ -226,13 +229,8 @@ class Player:
                 self.z += (b.z - self.z) * 0.35
                 d = math.hypot(b.x - self.x, b.z - self.z)
         alcance = self.alcance_efectivo()
-        # sweet spot: cerca del centro de la zona de golpe. El rango es
-        # estrecho (0.94..1.00) porque el valor de la tabla de golpes ES la
-        # velocidad real en pista; antes iba de 0.70 a 1.00 y se perdia el 30%
-        # de la velocidad en el sweet spot, con lo que el mismo golpe salia a
-        # 9.6 m/s cuando la tabla decia 17.
         rel = d / max(alcance, 0.01)
-        self.ultimo_fue_alcance = (rel > 0.65)
+        self.ultimo_fue_alcance = (rel > 0.65 or self.dive_t > 0.0)
         dir_final = dir_apuntado if dir_apuntado != -999.0 else self.dir_actual
         self.dir_actual = dir_final
         idx = partido.golpear(self, boton, dir_final,
@@ -241,10 +239,19 @@ class Player:
         self.bucle_swing = 0.22
         return idx is not None
 
-    def bucear(self):
+    def bucear(self, hacia_x: float = 999.0, hacia_z: float = 999.0):
         if self.caido > 0 or self.dive_t > 0 or self.swing_t > 0:
             return
         self.dive_t = 0.55
+        if hacia_x != 999.0 and hacia_z != 999.0:
+            dx = hacia_x - self.x
+            dz = hacia_z - self.z
+            dist = math.hypot(dx, dz)
+            if dist > 0.1:
+                spd_dive = VEL_BASE * self.vel * 1.15
+                self.vx = (dx / dist) * spd_dive
+                self.vz = (dz / dist) * spd_dive
+                self.dir_actual = math.atan2(dx, dz)
 
     # ------------------------------------------------------------------
     def ai_serve_setup(self, partido):
@@ -396,42 +403,36 @@ class Player:
         elif (volley and en_mi_campo and viene and altura_ok
               and self.swing_t <= 0 and self.caido <= 0
               and self.dive_t <= 0):
-            # No llega de pie pero SI buceando: el alcance medido pasa de
-            # 1,50 a 2,55 m. bucear() existia desde el principio y no tenia
-            # ni una llamada. El disparo tiene que ser fino: medido con
-            # diag_ia.py, las dos primeras versiones ("esta cerca" y
-            # "viene hacia mi campo") buceaban por pelotas que ya habian
-            # pasado de largo -vz*lado > 0 solo dice que la pelota va hacia
-            # MI CAMPO, no hacia MI-: 28-44 buceos y el 41-47% de los puntos
-            # perdidos con el jugador caido y el balon a 0,84-0,88 m.
-            # Ahora se simula la pelota 0,5 s y solo se bucea si su punto
-            # de maximo acercamiento cae dentro del alcance de buceo y a
-            # altura golpeable: el buceo deja 0,9 s en el suelo y no se
-            # puede regalar.
-            bx2, by2, bz2 = b.x, b.y, b.z
-            vx2, vy2, vz2 = b.vx, b.vy, b.vz
-            e_s = partido.surface.restitution
-            f_s = partido.surface.friction
-            d_min = math.hypot(bx2 - self.x, bz2 - self.z)
-            alto_ok = ALT_MIN_CONTACTO <= by2 <= 1.75
-            for _ in range(30):          # 0,5 s a 60 Hz
-                vy2 -= court.G_JUEGO / 60
-                bx2 += vx2 / 60
-                by2 += vy2 / 60
-                bz2 += vz2 / 60
-                if by2 <= 0.033:
-                    by2 = 0.033
-                    vy2 = -vy2 * e_s
-                    vx2 *= f_s
-                    vz2 *= f_s
-                dd = math.hypot(bx2 - self.x, bz2 - self.z)
-                if dd < d_min:
-                    d_min = dd
-                    alto_ok = ALT_MIN_CONTACTO <= by2 <= 1.75
-            if (ALCANCE_RAQUETA + RADIO_CUERPO < d_min
-                    <= ALCANCE_BUCEO + RADIO_CUERPO - 0.10
-                    and alto_ok):
-                self.bucear()
+            d_pelota = math.hypot(b.x - self.x, b.z - self.z)
+            alcance_max = ALCANCE_BUCEO + RADIO_CUERPO
+            if d_pelota <= alcance_max and b.y <= 1.65:
+                self.dir_actual = self._apuntar(partido, b)
+                self.intentar_golpe(partido, 'A')
+            else:
+                bx2, by2, bz2 = b.x, b.y, b.z
+                vx2, vy2, vz2 = b.vx, b.vy, b.vz
+                e_s = partido.surface.restitution
+                f_s = partido.surface.friction
+                d_min = math.hypot(bx2 - self.x, bz2 - self.z)
+                alto_ok = ALT_MIN_CONTACTO <= by2 <= 1.75
+                for _ in range(30):          # 0,5 s a 60 Hz
+                    vy2 -= court.G_JUEGO / 60
+                    bx2 += vx2 / 60
+                    by2 += vy2 / 60
+                    bz2 += vz2 / 60
+                    if by2 <= 0.033:
+                        by2 = 0.033
+                        vy2 = -vy2 * e_s
+                        vx2 *= f_s
+                        vz2 *= f_s
+                    dd = math.hypot(bx2 - self.x, bz2 - self.z)
+                    if dd < d_min:
+                        d_min = dd
+                        alto_ok = ALT_MIN_CONTACTO <= by2 <= 1.75
+                if (ALCANCE_RAQUETA + RADIO_CUERPO < d_min
+                        <= alcance_max and alto_ok):
+                    self.dir_actual = self._apuntar(partido, b)
+                    self.intentar_golpe(partido, 'A')
 
     # ------------------------------------------------------------------
     def _apuntar(self, partido, b) -> float:
