@@ -304,7 +304,8 @@ class Player:
             if partido.serve_index == self.idx:
                 self.ai_serve_setup(partido)
             else:
-                self.ai_posicionar(dt, partido, b)
+                if not partido.dobles:
+                    self.ai_posicionar(dt, partido, b)
             return
 
         if st in (Estado.TOSS, Estado.SAQUE):

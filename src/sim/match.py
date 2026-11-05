@@ -193,6 +193,36 @@ class Partido:
         self.rally = 1.0
         self.estado = Estado.ESPERA_SAQUE
 
+        if self.dobles and len(self.jugadores) >= 4:
+            srv_eq = srv.equipo
+            comp_srv = None
+            receptor = None
+            comp_rec = None
+            for p in self.jugadores:
+                if p == srv:
+                    continue
+                if p.equipo == srv_eq:
+                    comp_srv = p
+                elif receptor is None:
+                    receptor = p
+                else:
+                    comp_rec = p
+
+            if comp_srv is not None:
+                comp_srv.x = -signo_x * (hw * 0.64)
+                comp_srv.z = 4.45 * float(srv.lado)
+                comp_srv.vx = comp_srv.vz = 0.0
+
+            if receptor is not None:
+                receptor.x = -signo_x * (hw * 0.75)
+                receptor.z = (court.BASELINE_HALF - 0.35) * float(-srv.lado)
+                receptor.vx = receptor.vz = 0.0
+
+            if comp_rec is not None:
+                comp_rec.x = signo_x * (hw * 0.49)
+                comp_rec.z = 3.20 * float(-srv.lado)
+                comp_rec.vx = comp_rec.vz = 0.0
+
     def lanzar_toss(self, jugador: Player):
         b = self.ball.ball
         b.x = jugador.x
