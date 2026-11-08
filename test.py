@@ -258,8 +258,9 @@ print()
 print('=' * 66)
 print('10) PARIDAD DETERMINISTA 1:1 CONTRA WRAM DE SNES ($01:9218..$921B)')
 print('=' * 66)
-from test_paridad_emulador import test_paridad_vertical_wram
+from test_paridad_emulador import test_paridad_vertical_wram, test_paridad_perspectiva_wram
 check('Integrador vertical Z y Vz reproduce WRAM bit a bit', test_paridad_vertical_wram())
+check('Escalado perspectiva Mode 7 X/Y reproduce WRAM (0 px error)', test_paridad_perspectiva_wram())
 
 
 
