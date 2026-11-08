@@ -442,6 +442,7 @@ class Partido:
         b.spin = spin_signo * abs(sh.spin) * (0.75 + 0.50 * (jugador.ch.spin - 0.75) / 0.20)
         b.g1 = g1
         b.g2 = g2
+        b.flag_saque_picado = (idx in (20, 21, 22, 23))
         b.alive = True
         b.bounces = 0
         b.crossed_net = False

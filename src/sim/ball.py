@@ -59,6 +59,7 @@ class Ball:
     spin: float = 0.0          # rad/s, positivo = topspin
     g1: float = G
     g2: float = G
+    flag_saque_picado: bool = False
     alive: bool = True
     bounces: int = 0
     last_bounce_side: float = 0.0   # z del ultimo rebote
@@ -223,7 +224,12 @@ class BallSim:
             e = s.restitution
             # conversion spin -> velocidad tangencial en el rebote
             spin_impulso = b.spin * 0.0022
-            b.vy = -b.vy * e
+            # SNES $01:9A8D..$9A93: si $14C2 != 0 el impulso de entrada se fuerza a 512 subpx (~5.28 m/s)
+            if b.flag_saque_picado:
+                b.flag_saque_picado = False
+                b.vy = 5.281 * e
+            else:
+                b.vy = -b.vy * e
             # friccion tangencial
             b.vx *= s.friction
             b.vz *= s.friction
