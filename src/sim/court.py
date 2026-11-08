@@ -76,19 +76,13 @@ class Surface:
 #  NAMCO HARD   : "pista estandar con pocas peculiaridades"
 #  NAMCO CLAY   : "La velocidad al rebotar se reduce... masPronunciado
 #                 cuando la pelota se golpea suavemente"
+# Valores exactos extraídos de la ROM SNES ($01:4477, $01:4568, $01:4617 y WRAM $0166/$0168):
+# Fricción horizontal: factor de 8 bits / 256
+# Restitución vertical: factor de 8 bits / 256
 SURFACES = {
-    # friction: el prototipo NO frena la velocidad horizontal en el rebote,
-    # solo refleja la vertical (vz = |vz| * 0.60). El clon multiplicaba vx y
-    # vz por 0.88-0.84 y eso hacia perder un 17% de la velocidad en vuelo: se
-    # salia a 26.3 m/s y veinte frames despues iba a 22.0. El original no
-    # pierde nada comparable.
-    #
-    # Se deja una diferencia pequena entre superficies porque el manual
-    # europeo dice que en tierra "la velocidad al rebotar se reduce mas", y
-    # test.py lo comprueba. Antes era 0.84-0.92, ahora 0.96-1.00.
-    'hard': Surface('DURA', 0.60, 1.00, 0.9965, 0.72, 1.00, (36, 8), 1.00),
-    'clay': Surface('TIERRA', 0.56, 0.96, 0.9972, 0.80, 0.90, (30, 6), 0.86),
-    'grass': Surface('CESped', 0.54, 0.98, 0.9975, 0.78, 0.94, (34, 5), 0.90),
+    'hard': Surface('DURA', 171.0 / 256.0, 204.0 / 256.0, 0.9965, 0.72, 1.00, (36, 8), 1.00),
+    'clay': Surface('TIERRA', 166.0 / 256.0, 212.0 / 256.0, 0.9972, 0.80, 0.90, (30, 6), 0.86),
+    'grass': Surface('CESped', 179.0 / 256.0, 207.0 / 256.0, 0.9975, 0.78, 0.94, (34, 5), 0.90),
 }
 
 # Las 9 pistas del original. Solo 3 son "reales" (namco); las otras 6 son

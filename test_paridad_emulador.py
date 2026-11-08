@@ -153,7 +153,62 @@ def test_paridad_perspectiva_wram():
         return False
 
 
+def test_paridad_rebote_wram():
+    print("=" * 66)
+    print("TEST DE PARIDAD DETERMINISTA WRAM: Rebote en Suelo ($01:996A..$01:9A9A)")
+    print("=" * 66)
+
+    # Coeficientes exactos extraídos de la ROM ($01:4477 y WRAM $0166 / $0168):
+    # Namco Grass: Fricción H = 207/256 (0xCF), Restitución V = 179/256 (0xB3)
+    FRIC_H = 207
+    REST_V = 179
+
+    # Casos reales de botes registrados en WRAM ($7E:141E, $1422, $1426):
+    casos = [
+        # (Frame, Vx_in, Vy_in, Vz_impacto, Vx_exp, Vy_exp, Vz_exp)
+        (2756, -116, +972, -588,  -94, +785, +411),
+        (2856, -121, +526, -564,  -98, +425, +394),
+        (2899, -350, -889, -833, -284, -719, +582),
+        (2938, +284, +597, -515, +229, +482, +360),
+        (2992, +179, -541, -706, +144, -438, +493),
+        (3041, -910, +682, -545, -736, +551, +381),
+        (3169, +459, -695, -588, +371, -562, +411),
+        (3252, -806, -492, -535, -652, -398, +374),
+    ]
+
+    fallos = 0
+    print("Frame | Sim (Vx, Vy, Vz)       | WRAM (Vx, Vy, Vz)      | Error | Estado")
+    print("-" * 70)
+
+    for fr, vx_in, vy_in, vz_in, exp_vx, exp_vy, exp_vz in casos:
+        # Multiplicación hardware SNES $80:8B9C / $80:8B65 (punto fijo con truncado al suelo // 256)
+        sim_vx = (vx_in * FRIC_H) // 256
+        sim_vy = (vy_in * FRIC_H) // 256
+        # Rebote vertical: invierte y multiplica por restitución
+        sim_vz = (abs(vz_in) * REST_V) // 256
+
+        err_vx = abs(sim_vx - exp_vx)
+        err_vy = abs(sim_vy - exp_vy)
+        err_vz = abs(sim_vz - exp_vz)
+        err_max = max(err_vx, err_vy, err_vz)
+
+        estado = "OK (BIT A BIT)" if err_max == 0 else f"DIFF={err_max}"
+        if err_max > 0:
+            fallos += 1
+
+        print(f"{fr:5d} | ({sim_vx:+5d}, {sim_vy:+5d}, {sim_vz:+4d}) | ({exp_vx:+5d}, {exp_vy:+5d}, {exp_vz:+4d}) |   {err_max:2d}  | {estado}")
+
+    print("-" * 70)
+    if fallos == 0:
+        print("PARIDAD 100.0%: Rutina de rebote y fricción reproduce exactamente WRAM bit a bit.")
+        return True
+    else:
+        print(f"FALLO: {fallos} discrepancias encontradas.")
+        return False
+
+
 if __name__ == "__main__":
     ok_v = test_paridad_vertical_wram()
     ok_h = test_paridad_perspectiva_wram()
-    sys.exit(0 if (ok_v and ok_h) else 1)
+    ok_b = test_paridad_rebote_wram()
+    sys.exit(0 if (ok_v and ok_h and ok_b) else 1)

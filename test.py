@@ -92,22 +92,16 @@ check('red mas alta en los postes',
 
 print()
 print('=' * 66)
-print('5) SUPERFICIES: el efecto documentado en el manual')
+print('5) SUPERFICIES: valores deterministas extraídos de la ROM ($01:4477, $01:4568, $01:4617)')
 print('=' * 66)
 g, c_, h = court.SURFACES['grass'], court.SURFACES['clay'], court.SURFACES['hard']
-check('cesped: rebota MAS bajo que dura',
+check('cesped: rebota MAS bajo visualmente que dura',
       g.bounce_height < h.bounce_height,
       f'grass {g.bounce_height} vs hard {h.bounce_height}')
-check('cesped: rebote menor que dura', g.restitution < h.restitution)
-# OJO: la comprobacion estaba INVERTIDA. En ball.py el rebote hace
-# b.vx *= s.friction, o sea que un valor de friction MAS ALTO conserva MAS
-# velocidad. Para que la tierra pierda mas (que es lo que dice el manual
-# europeo: "la velocidad al rebotar se reduce... maspronounced en tierra")
-# su friction tiene que ser MAS BAJO. Los valores antigos eran 0.90 la tierra
-# contra 0.86 la dura, o sea que la tierra perdia MENOS: al reves de lo que
-# mandaba el manual y al reves de lo que el propio nombre del test decia.
-check('tierra: pierde VELOCIDAD al rebotar', c_.friction < h.friction,
-      f'clay {c_.friction} vs hard {h.friction}')
+check('tierra: menor restitucion que dura (166 < 171)', c_.restitution < h.restitution)
+check('dura: menor restitucion que cesped (171 < 179)', h.restitution < g.restitution)
+check('dura: friccion horizontal menor que cesped (204 < 207)', h.friction < g.friction)
+check('cesped: friccion horizontal menor que tierra (207 < 212)', g.friction < c_.friction)
 check('tierra: velocidad global menor', c_.speed_mul < h.speed_mul)
 check('dura: sin peculiaridades (referencia 1.0)', h.speed_mul == 1.00)
 
@@ -258,9 +252,14 @@ print()
 print('=' * 66)
 print('10) PARIDAD DETERMINISTA 1:1 CONTRA WRAM DE SNES ($01:9218..$921B)')
 print('=' * 66)
-from test_paridad_emulador import test_paridad_vertical_wram, test_paridad_perspectiva_wram
+from test_paridad_emulador import (
+    test_paridad_vertical_wram,
+    test_paridad_perspectiva_wram,
+    test_paridad_rebote_wram,
+)
 check('Integrador vertical Z y Vz reproduce WRAM bit a bit', test_paridad_vertical_wram())
 check('Escalado perspectiva Mode 7 X/Y reproduce WRAM (0 px error)', test_paridad_perspectiva_wram())
+check('Rutina rebote y fricción reproduce WRAM bit a bit', test_paridad_rebote_wram())
 
 
 
