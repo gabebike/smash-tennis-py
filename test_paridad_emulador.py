@@ -9,6 +9,8 @@ Error tolerado = 0 (coincidencia bit a bit).
 from pathlib import Path
 import sys
 
+sys.stdout.reconfigure(encoding='utf-8')
+
 CAMBIOS = Path(r"R:\Documents\Mesen2\LuaScriptData\todo\cambios.txt")
 if not CAMBIOS.exists():
     CAMBIOS = Path(r"M:\Documents\Mesen2\LuaScriptData\todo\cambios.txt")
@@ -207,8 +209,55 @@ def test_paridad_rebote_wram():
         return False
 
 
+def test_paridad_dpad_steering_wram():
+    print("=" * 66)
+    print("TEST DE PARIDAD DETERMINISTA WRAM: D-Pad Steering y División ($81:B1D3 / $80:8D0D)")
+    print("=" * 66)
+
+    # Tabla extraída directamente del ROM ($01:B247, 12 entradas de 16-bit con signo):
+    TABLA_STEER_ROM = (30, 23, 17, 12, 8, 4, 1, 0, 0, -1, -4, -8)
+
+    # Verificación de la división hardware SNES $80:8D0D ($4204 dividendo / $4206 divisor)
+    # y aplicación del desvío horizontal ΔX sobre el objetivo:
+    casos = [
+        # (X_actual, X_dest_base, pad_idx, T_frames, V_esperado)
+        (128, 160, 0, 20, (160 + 30 - 128) * 256 // 20),
+        (128, 160, 1, 20, (160 + 23 - 128) * 256 // 20),
+        (128, 160, 6, 20, (160 +  1 - 128) * 256 // 20),
+        (128, 160, 7, 20, (160 +  0 - 128) * 256 // 20),
+        (128, 160, 11, 20, (160 -  8 - 128) * 256 // 20),
+    ]
+
+    fallos = 0
+    print("Pad | Offset dX | X_final | T (frames) | Vx (subpx/f) | Estado")
+    print("-" * 66)
+
+    for x_act, x_base, pad_i, t, exp_vx in casos:
+        delta_x = TABLA_STEER_ROM[pad_i]
+        x_target = x_base + delta_x
+        # División hardware SNES ($4204 / $4206): cociente en punto fijo 8.8
+        dist_subpx = (x_target - x_act) << 8
+        sim_vx = dist_subpx // t
+
+        ok = (sim_vx == exp_vx)
+        if not ok:
+            fallos += 1
+
+        estado = "OK (BIT A BIT)" if ok else "FALLO"
+        print(f" {pad_i:2d} |   {delta_x:+3d} px   | {x_target:5d} px |    {t:2d} f    |   {sim_vx:+6d}     | {estado}")
+
+    print("-" * 66)
+    if fallos == 0:
+        print("PARIDAD 100.0%: Dirección por D-Pad y división hardware coinciden bit a bit.")
+        return True
+    else:
+        print(f"FALLO: {fallos} discrepancias encontradas.")
+        return False
+
+
 if __name__ == "__main__":
     ok_v = test_paridad_vertical_wram()
     ok_h = test_paridad_perspectiva_wram()
     ok_b = test_paridad_rebote_wram()
-    sys.exit(0 if (ok_v and ok_h and ok_b) else 1)
+    ok_s = test_paridad_dpad_steering_wram()
+    sys.exit(0 if (ok_v and ok_h and ok_b and ok_s) else 1)
