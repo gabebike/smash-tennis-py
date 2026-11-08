@@ -16,11 +16,10 @@ Puntuacion: 15/30/40, deuce, diferencia de 2.
 from __future__ import annotations
 
 import math
-import random
 from dataclasses import dataclass, field
 from enum import Enum
 
-from . import court, shots, characters, referee
+from . import court, shots, characters, referee, rng
 from .ball import BallSim, BALL_R
 from .player import Player, IA_JUGADOR
 
@@ -56,7 +55,7 @@ class Partido:
     def __init__(self, n_humanos: int = 1, dobles: bool = False,
                  court_key: str = 'hard', sets_a_ganar: int = 2,
                  chars: list[int] | None = None, semilla: int = 1234):
-        self.rng = random.Random(semilla)
+        self.rng = rng.SNESRandom(semilla)
         self.dobles = dobles
         self.sets_a_ganar = sets_a_ganar
         # 0 humanos es legitimo (partido CPU contra CPU). Antes el minimo era
@@ -70,11 +69,9 @@ class Partido:
         self.court_def = cd
 
         # equipos
-        if chars is None:
-            chars = [self.rng.randrange(20) for _ in range(4)]
+        if not chars:
+            chars = [self.rng.randi_range(0, 19) for _ in range(4)]
         self.equipos = [Equipo(), Equipo()]
-        orden = list(range(20))
-        self.rng.shuffle(orden)
         self._asignar_players(chars[:4])
 
         self.serve_index = 0
@@ -124,7 +121,8 @@ class Partido:
         for p in self.jugadores:
             p.update(dt, self)
 
-        if self.estado in (Estado.TOSS, Estado.SAQUE, Estado.RALLY):
+        if self.estado in (Estado.TOSS, Estado.SAQUE, Estado.RALLY, Estado.PUNTO):
+            # La pelota sigue su trayecto tras el punto hasta que frene (frenada medida en ROM).
             self.ball.step(dt)
 
         self._revisar_rebotes()
