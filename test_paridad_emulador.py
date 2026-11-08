@@ -9,7 +9,9 @@ Error tolerado = 0 (coincidencia bit a bit).
 from pathlib import Path
 import sys
 
-CAMBIOS = Path(r"M:\Documents\Mesen2\LuaScriptData\todo\cambios.txt")
+CAMBIOS = Path(r"R:\Documents\Mesen2\LuaScriptData\todo\cambios.txt")
+if not CAMBIOS.exists():
+    CAMBIOS = Path(r"R:\Documents\Mesen2\LuaScriptData\todo\cambios.txt")
 
 def test_paridad_vertical_wram():
     print("=" * 66)

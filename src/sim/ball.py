@@ -29,7 +29,7 @@ from .court import Surface, SURFACES, G_JUEGO, G_TIERRA
 G = G_JUEGO               # 32.0 m/s^2, del prototipo (ver court.py)
 BALL_R = 0.033          # m, radio de pelota de tenis
 AIR_RHO = 1.225
-CD = 0.08               # drag cuadratico
+CD = 0.0               # drag cuadrático: 0.0 en SNES (motor determinista 1:1)
 # Cd = 0.55 es el valor real de una pelota de tenis, y con el da 13.4 m/s^2 de
 # frenada a 26 m/s: la pelota salia a 26.3 m/s y veinte frames despues iba a
 # 22.0, un 17% en un tercio de segundo. El original NO puede tener ese drag: se
@@ -45,7 +45,7 @@ CD = 0.08               # drag cuadratico
 # Lo que si es medida es que 72 m/s descarta el drag realista.
 AREA = math.pi * BALL_R ** 2
 MASS = 0.058
-K_MAG = 0.0022          # factor Magnus (topspin -> cae mas)
+K_MAG = 0.0             # factor Magnus: 0.0 en SNES (motor determinista 1:1)
 
 
 @dataclass

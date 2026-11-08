@@ -215,7 +215,7 @@ class Camera:
     # LA CAMARA PANORAMICA
     # ------------------------------------------------------------------
     # MEDIDO sobre las 1801 capturas consecutivas del emulador
-    # (K:\Documents\Mesen2\LuaScriptData\captura), con el filtro de limpieza de
+    # (R:\Documents\Mesen2\LuaScriptData\captura), con el filtro de limpieza de
     # panefino.py: 1692 frames validos de 1801.
     #
     # LO QUE NO HAY (importante, porque yo antes decia que si):
