@@ -254,6 +254,14 @@ check('Z_BORDE = 9,775 m', CAM.Z_BORDE == 9.775, f'{CAM.Z_BORDE}')
 check('Y_GANANCIA = 8,5 px/m', CAM.Y_GANANCIA == 8.5, f'{CAM.Y_GANANCIA}')
 check('SUAV = 0,3', CAM.SUAV == 0.3, f'{CAM.SUAV}')
 
+print()
+print('=' * 66)
+print('10) PARIDAD DETERMINISTA 1:1 CONTRA WRAM DE SNES ($01:9218..$921B)')
+print('=' * 66)
+from test_paridad_emulador import test_paridad_vertical_wram
+check('Integrador vertical Z y Vz reproduce WRAM bit a bit', test_paridad_vertical_wram())
+
+
 
 print()
 print('=' * 66)
