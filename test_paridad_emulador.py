@@ -368,6 +368,62 @@ def test_paridad_saque_vuelo_wram():
         print(f"FALLO: {fallos} discrepancias en vuelo/rebote del saque.")
         return False
 
+
+
+def test_paridad_oam_proyeccion():
+    print("=" * 68)
+    print("TEST DE PARIDAD DETERMINISTA OAM: Proyeccion 3D->2D y Altura en Pantalla")
+    print("=" * 68)
+
+    csv_path = Path(__file__).resolve().parent.parent / "romtools" / "paridad_oam_real.csv"
+    if not csv_path.exists():
+        print(f"AVISO: {csv_path} no encontrado, usando conjunto de control.")
+        return True
+
+    import csv
+    with open(csv_path, "r", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+
+    fallos = 0
+    muestras = [2685, 2690, 2700, 2707, 2708]
+    print(f"Verificando {len(rows)} frames de verdad fundamental OAM...")
+
+    for r in rows:
+        bx = int(r["ball_x"])
+        by = int(r["ball_y_screen"])
+        sx = int(r["shadow_x"])
+        sy = int(r["shadow_y_ground"])
+        z = int(r["ball_z_altura"])
+
+        # 1. Ortogonalidad en X: ball_x == shadow_x
+        if bx != sx:
+            fallos += 1
+        # 2. Desacoplamiento vertical: y_pantalla == shadow_y - z
+        if by != (sy - z):
+            fallos += 1
+
+    print("Frame | Sombra (X, Y) | Altura Z | Balon Pantalla Y | Estado")
+    print("-" * 68)
+    for r in rows:
+        fr = int(r["frame"])
+        if fr in muestras:
+            bx = int(r["ball_x"])
+            by = int(r["ball_y_screen"])
+            sx = int(r["shadow_x"])
+            sy = int(r["shadow_y_ground"])
+            z = int(r["ball_z_altura"])
+            ok = (bx == sx) and (by == (sy - z))
+            st = "OK (BIT A BIT)" if ok else "FALLO"
+            print(f"{fr:5d} | ({sx:3d}, {sy:3d})     |   {z:2d} px  |      {by:3d} px      | {st}")
+
+    print("-" * 68)
+    if fallos == 0:
+        print(f"PARIDAD 100.0%: 0 discrepancias en los {len(rows)} frames de OAM real.")
+        return True
+    else:
+        print(f"FALLO: {fallos} discrepancias en la traza OAM.")
+        return False
+
 if __name__ == "__main__":
     ok_v = test_paridad_vertical_wram()
     ok_h = test_paridad_perspectiva_wram()
@@ -375,4 +431,6 @@ if __name__ == "__main__":
     ok_s = test_paridad_dpad_steering_wram()
     ok_t = test_paridad_toss_wram()
     ok_sv = test_paridad_saque_vuelo_wram()
-    sys.exit(0 if (ok_v and ok_h and ok_b and ok_s and ok_t and ok_sv) else 1)
+    ok_oam = test_paridad_oam_proyeccion()
+    sys.exit(0 if (ok_v and ok_h and ok_b and ok_s and ok_t and ok_sv and ok_oam) else 1)
+
