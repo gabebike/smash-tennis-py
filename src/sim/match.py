@@ -228,7 +228,7 @@ class Partido:
         # juego (32 m/s^2) el mismo 7.48 da un apex de 0.87 m, el saque se
         # contactaba a 0.81 m en vez de 2.85 y se iba de fondo: medido, el 70%
         # de los puntos acababan en el primer golpe, todos saques.
-        b.vy = math.sqrt(2.0 * court.G_JUEGO * 2.85)
+        b.vy = math.sqrt(2.0 * court.G_JUEGO * 1.95)
         b.alive = True
         b.bounces = 0
         b.crossed_net = False

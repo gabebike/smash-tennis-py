@@ -340,7 +340,7 @@ class Player:
                 # altura y a 36 m/s caia antes de llegar a la red (rebote en
                 # z=0.11, sin cruzar nunca). Desde 2.6 m el alcance son 18.8 m
                 # y cae dentro del cuadro de saque.
-                if (b.y > 2.30 and b.vy < 1.2 and b.vy > -3.0
+                if (b.y > 2.10 and b.vy < 2.0 and b.vy > -5.0
                         and self.swing_t <= 0):
                     self.intentar_golpe(partido, 'A')
             else:
