@@ -1,0 +1,101 @@
+"""
+audio_manager.py - Gestor de audio para Smash Tennis (assets originales del ROM).
+
+Reproduce:
+  - Musica de menus continua: menus.wav (33s loop)
+  - Jingle de arranque de partido: jingle_f03400.wav (6.5s)
+  - Efecto de impacto raqueta: efecto_f06800.wav
+  - Efecto de rebote suelo: efecto_f07600.wav
+  - Efecto de arbitro / llamada: efecto_f08200.wav
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import pygame
+
+AUDIO_DIR = Path(__file__).resolve().parent.parent.parent / "assets" / "audio"
+
+
+class AudioManager:
+    def __init__(self):
+        self._inicializado = False
+        self._sfx_impacto: pygame.mixer.Sound | None = None
+        self._sfx_rebote: pygame.mixer.Sound | None = None
+        self._sfx_arbitro: pygame.mixer.Sound | None = None
+        self._jingle: pygame.mixer.Sound | None = None
+        self._ruta_musica_menus: str | None = None
+
+        try:
+            if not pygame.mixer.get_init():
+                pygame.mixer.init()
+            self._inicializado = True
+        except Exception:
+            self._inicializado = False
+            return
+
+        p_menus = AUDIO_DIR / "musica" / "menus.wav"
+        if p_menus.is_file():
+            self._ruta_musica_menus = str(p_menus)
+
+        self._jingle = self._cargar_sound(AUDIO_DIR / "jingles" / "jingle_f03400.wav", 0.7)
+        self._sfx_impacto = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f06800.wav", 0.8)
+        self._sfx_rebote = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f07600.wav", 0.7)
+        self._sfx_arbitro = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f08200.wav", 0.8)
+
+    def _cargar_sound(self, path: Path, vol: float = 1.0) -> pygame.mixer.Sound | None:
+        if not path.is_file():
+            return None
+        try:
+            s = pygame.mixer.Sound(str(path))
+            s.set_volume(vol)
+            return s
+        except Exception:
+            return None
+
+    def reproducir_musica_menu(self) -> None:
+        if not self._inicializado or not self._ruta_musica_menus:
+            return
+        try:
+            pygame.mixer.music.load(self._ruta_musica_menus)
+            pygame.mixer.music.set_volume(0.6)
+            pygame.mixer.music.play(-1)
+        except Exception:
+            pass
+
+    def detener_musica(self) -> None:
+        if not self._inicializado:
+            return
+        try:
+            pygame.mixer.music.stop()
+        except Exception:
+            pass
+
+    def reproducir_jingle_partido(self) -> None:
+        if self._jingle:
+            try:
+                self._jingle.play()
+            except Exception:
+                pass
+
+    def reproducir_impacto(self) -> None:
+        if self._sfx_impacto:
+            try:
+                self._sfx_impacto.play()
+            except Exception:
+                pass
+
+    def reproducir_rebote(self) -> None:
+        if self._sfx_rebote:
+            try:
+                self._sfx_rebote.play()
+            except Exception:
+                pass
+
+    def reproducir_arbitro(self) -> None:
+        if self._sfx_arbitro:
+            try:
+                self._sfx_arbitro.play()
+            except Exception:
+                pass

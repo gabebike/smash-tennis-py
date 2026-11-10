@@ -28,6 +28,7 @@ from src.render import sprites
 from src.render.camera import Camera
 from src.render.hud import HUD
 from src.sim.ball import BALL_R
+from src.audio.audio_manager import AudioManager
 
 W, H = 800, 600
 FPS = 60
@@ -62,8 +63,28 @@ def nueva_partida(n_humanos=1, dobles=False, court_key='hard'):
                    chars=[0, 8, 1, 9], semilla=random.randrange(9999))
 
 
+def actualizar_audio(p: Partido, audio_mgr: AudioManager | None, state: dict | None):
+    if not audio_mgr or not p or not state:
+        return
+    golpe_actual = p.ultimo_golpe.get('idx', -1) if p.ultimo_golpe else -1
+    if golpe_actual != -1 and golpe_actual != state['golpe_idx']:
+        state['golpe_idx'] = golpe_actual
+        audio_mgr.reproducir_impacto()
+
+    b_bounces = p.ball.bounces if p.ball else 0
+    if b_bounces > state['bounces']:
+        state['bounces'] = b_bounces
+        audio_mgr.reproducir_rebote()
+    elif b_bounces == 0:
+        state['bounces'] = 0
+
+    if p.estado == Estado.PUNTO and state['estado'] != Estado.PUNTO:
+        audio_mgr.reproducir_arbitro()
+    state['estado'] = p.estado
+
+
 def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
-                   fuente):
+                   fuente, audio_mgr=None, audio_state=None):
     surf = p.surface.bounce_vis
     fondo = fondo_pantalla(FONDO.get(p.court_def['backdrop'], (36, 74, 52)), 0)
 
@@ -84,6 +105,7 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
 
     dt = 1 / FPS
     p.update(dt)
+    actualizar_audio(p, audio_mgr, audio_state)
 
     # --- pintar
     screen.fill(FONDO.get(p.court_def['backdrop'], (36, 74, 52)))
@@ -214,6 +236,8 @@ def main():
     fuente = pygame.font.SysFont('consolas', 17)
     font_grande = pygame.font.SysFont('consolas', 46, bold=True)
     hud = HUD(fuente)
+    audio_mgr = AudioManager()
+    audio_state = {'golpe_idx': -1, 'bounces': 0, 'estado': -1}
 
     # --autoplay / --dobles / --pista=clave: arrancar sin pasar por el menu.
     # Sirve para ver una demostracion y para hacer capturas de prueba sin
@@ -227,10 +251,13 @@ def main():
                 key = a.split('=', 1)[1]
         cfg = dict(n_humanos=4 if dobles else 0, dobles=dobles, court_key=key)
     else:
+        audio_mgr.reproducir_musica_menu()
         cfg = menu(screen, clock, fuente, font_grande)
+        audio_mgr.detener_musica()
         if cfg is None:
             return
 
+    audio_mgr.reproducir_jingle_partido()
     p = nueva_partida(**cfg)
     cam = Camera(W, H)
     pausa = False
@@ -264,7 +291,7 @@ def main():
                         pj.intentar_golpe(p, 'A')
 
         if not pausa:
-            jugar_pantalla(screen, clock, p, cam, hud, fuente)
+            jugar_pantalla(screen, clock, p, cam, hud, fuente, audio_mgr, audio_state)
         else:
             s = font_grande.render('PAUSA', True, (250, 240, 200))
             screen.blit(s, (W // 2 - s.get_width() // 2, H // 2 - 30))
