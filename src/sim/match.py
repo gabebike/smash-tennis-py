@@ -131,16 +131,10 @@ class Partido:
         if self.estado == Estado.ESPERA_SAQUE:
             self._tick_espera_saque(dt)
         elif self.estado == Estado.TOSS:
-            # El lanzamiento no se acaba al pasar por una altura: eso pasaba
-            # con "y > 1.35", y como el servidor esta justo debajo de la
-            # pelota, en cuanto el estado pasaba a RALLY el rally lo golpeaba
-            # a 1.4 m en vez de en el cenit (2.6 m), y a 36 m/s desde ahi la
-            # pelota caia antes de la red: rebote en z=0.11, sin cruzar.
-            # Ahora el saque lo golpea el propio jugador en el cenit y solo
-            # se pasa a RALLY si la pelota ya cae deprisa (un humano no
-            # barro).
-            if self.ball.ball.vy < -1.6:
-                self.estado = Estado.RALLY
+            # En el toss la pelota sigue viva en el aire; si nadie la golpea y
+            # toca el suelo, es falta reglamentaria de saque.
+            if self.ball.ball.y <= BALL_R and self.ball.ball.vy <= 0.0:
+                self._falla(self.serve_index)
         elif self.estado == Estado.PUNTO:
             if self.t > self.punto_t + 2.6:
                 self._siguiente_tras_punto()

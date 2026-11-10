@@ -226,7 +226,7 @@ class Player:
         d = math.hypot(bx - self.x, bz - self.z)
         if d > r:
             return False
-        h_max = 2.85 if (self.sacando or self.en_saque or abs(bz) < 3.5) else 2.15
+        h_max = 3.10 if (self.sacando or self.en_saque or abs(bz) < 3.5) else 2.15
         h_min = 0.20 if self.dive_t > 0 else (ALT_MIN_CONTACTO * 0.70 if abs(bz) < 3.2 else ALT_MIN_CONTACTO)
         return by >= h_min and by <= h_max
 
