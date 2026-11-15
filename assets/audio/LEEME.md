@@ -21,9 +21,10 @@ scripts de Mesen2 y convertido a WAV sin remuestrear.
 | `jingles/jingle_f01371.wav` | 7,3 s | frame 1371, modo atracción: en la pantalla negra de transición (1149–1349) antes de que aparezca la cancha (1499). |
 | `jingles/jingle_f03400.wav` | 6,5 s | frame 3400, **nuestra propia partida**: justo después de SET SELECT (negro en el 3249) y antes de que se vea la pista. |
 | `jingles/jingle_saca29.wav` | 6,8 s | vuelco 29 de `spc_saca` (una foto cada 6 s de modo atracción). |
-| `efectos/efecto_f06800.wav` | 2,9 s | frame 6800, en un partido Com vs Com. Perfil: impacto único con cola exponencial (-14,7 → -70,7 dB). |
-| `efectos/efecto_f07600.wav` | 1,6 s | frame 7600, mismo partido. Perfil: **sostenido** a -15 dB durante 1,4 s y corte seco. |
-| `efectos/efecto_f08200.wav` | 2,4 s | frame 8200, mismo partido. |
+| `efectos/efecto_f06800.wav` | 2,9 s | frame 6800, en un partido Com vs Com. Impacto raqueta con cola. |
+| `efectos/efecto_rebote.wav` | 0,02 s | sample 26 (0x9002) de la tabla BRR del ROM en RAM APU. Rebote seco en pista. |
+| `efectos/efecto_f07600.wav` | 1,6 s | frame 7600, mismo partido. Ovación / aplauso del público en punto ganado. |
+| `efectos/efecto_f08200.wav` | 2,4 s | frame 8200, mismo partido. Silbato / llamada del árbitro (FAULT, OUT, etc.). |
 
 ## Cómo se midió que son distintos
 

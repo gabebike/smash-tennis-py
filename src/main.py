@@ -66,11 +66,13 @@ def nueva_partida(n_humanos=1, dobles=False, court_key='hard'):
 def actualizar_audio(p: Partido, audio_mgr: AudioManager | None, state: dict | None):
     if not audio_mgr or not p or not state:
         return
-    golpe_actual = p.ultimo_golpe.get('idx', -1) if p.ultimo_golpe else -1
-    if golpe_actual != -1 and golpe_actual != state['golpe_idx']:
-        state['golpe_idx'] = golpe_actual
+
+    # Impacto de raqueta en la pelota (cada golpe sin excepcion)
+    if p.golpes_totales != state['golpes_totales']:
+        state['golpes_totales'] = p.golpes_totales
         audio_mgr.reproducir_impacto()
 
+    # Rebote de la pelota en la pista (sample 26 original del ROM)
     b_bounces = p.ball.bounces if p.ball else 0
     if b_bounces > state['bounces']:
         state['bounces'] = b_bounces
@@ -78,8 +80,15 @@ def actualizar_audio(p: Partido, audio_mgr: AudioManager | None, state: dict | N
     elif b_bounces == 0:
         state['bounces'] = 0
 
-    if p.estado == Estado.PUNTO and state['estado'] != Estado.PUNTO:
+    # Llamada o silbato del arbitro (FAULT, OUT, NET, FINAL SET, etc.)
+    if p.ref and p.ref.anuncios_totales != state.get('anuncios_totales', 0):
+        state['anuncios_totales'] = p.ref.anuncios_totales
         audio_mgr.reproducir_arbitro()
+
+    # Ovacion / aplauso del publico al terminar un punto
+    if p.estado == Estado.PUNTO and state['estado'] != Estado.PUNTO:
+        audio_mgr.reproducir_publico()
+
     state['estado'] = p.estado
 
 
@@ -237,7 +246,7 @@ def main():
     font_grande = pygame.font.SysFont('consolas', 46, bold=True)
     hud = HUD(fuente)
     audio_mgr = AudioManager()
-    audio_state = {'golpe_idx': -1, 'bounces': 0, 'estado': -1}
+    audio_state = {'golpes_totales': 0, 'anuncios_totales': 0, 'bounces': 0, 'estado': -1}
 
     # --autoplay / --dobles / --pista=clave: arrancar sin pasar por el menu.
     # Sirve para ver una demostracion y para hacer capturas de prueba sin

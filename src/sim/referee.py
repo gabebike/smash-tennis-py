@@ -113,10 +113,12 @@ class Referee:
         self.call: Call | None = None
         self.call_t = 0.0
         self.ultimo_side = 0
+        self.anuncios_totales = 0
 
     def announce(self, c: Call):
         self.call = c
         self.call_t = 0.0
+        self.anuncios_totales += 1
 
     def update(self, dt: float):
         if self.call is not None:

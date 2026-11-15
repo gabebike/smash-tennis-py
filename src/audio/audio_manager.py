@@ -5,8 +5,9 @@ Reproduce:
   - Musica de menus continua: menus.wav (33s loop)
   - Jingle de arranque de partido: jingle_f03400.wav (6.5s)
   - Efecto de impacto raqueta: efecto_f06800.wav
-  - Efecto de rebote suelo: efecto_f07600.wav
-  - Efecto de arbitro / llamada: efecto_f08200.wav
+  - Efecto de rebote suelo: efecto_rebote.wav (sample 26 original del ROM)
+  - Efecto de publico / ovacion: efecto_f07600.wav (1.55s sostenido)
+  - Efecto de arbitro / llamada: efecto_f08200.wav (2.35s silbato / aviso)
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ class AudioManager:
         self._inicializado = False
         self._sfx_impacto: pygame.mixer.Sound | None = None
         self._sfx_rebote: pygame.mixer.Sound | None = None
+        self._sfx_publico: pygame.mixer.Sound | None = None
         self._sfx_arbitro: pygame.mixer.Sound | None = None
         self._jingle: pygame.mixer.Sound | None = None
         self._ruta_musica_menus: str | None = None
@@ -41,7 +43,8 @@ class AudioManager:
 
         self._jingle = self._cargar_sound(AUDIO_DIR / "jingles" / "jingle_f03400.wav", 0.7)
         self._sfx_impacto = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f06800.wav", 0.8)
-        self._sfx_rebote = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f07600.wav", 0.7)
+        self._sfx_rebote = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_rebote.wav", 0.5)
+        self._sfx_publico = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f07600.wav", 0.6)
         self._sfx_arbitro = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f08200.wav", 0.8)
 
     def _cargar_sound(self, path: Path, vol: float = 1.0) -> pygame.mixer.Sound | None:
@@ -90,6 +93,13 @@ class AudioManager:
         if self._sfx_rebote:
             try:
                 self._sfx_rebote.play()
+            except Exception:
+                pass
+
+    def reproducir_publico(self) -> None:
+        if self._sfx_publico:
+            try:
+                self._sfx_publico.play()
             except Exception:
                 pass
 
