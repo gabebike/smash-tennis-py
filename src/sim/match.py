@@ -229,6 +229,17 @@ class Partido:
         # contactaba a 0.81 m en vez de 2.85 y se iba de fondo: medido, el 70%
         # de los puntos acababan en el primer golpe, todos saques.
         b.vy = math.sqrt(2.0 * court.G_JUEGO * 1.95)
+        # LA GRAVEDAD DEL TOSS NO ES LA DEL GOLPE ANTERIOR
+        # ================================================
+        # ball.g1/g2 los fija golpear() con el par del ultimo golpe (16..48) y
+        # nadie los devolvia a un valor conocido al sacar. Medido con la sonda
+        # de partido (tools/sonda_partido.gd): tras un golpe con G1=16 el toss
+        # subia a 4.51 m en vez de 2.85, por encima del techo de golpeo de 3.10
+        # (player.h_max), y el servidor no podia contactarlo NUNCA: 29 puntos
+        # seguidos de doble falta, 0 golpes. El ROM mide G_toss = 32 subpx/f^2
+        # (test_paridad_toss_wram, Vz0 = 896), que es la gravedad del juego.
+        b.g1 = court.G_JUEGO
+        b.g2 = court.G_JUEGO
         b.alive = True
         b.bounces = 0
         b.crossed_net = False

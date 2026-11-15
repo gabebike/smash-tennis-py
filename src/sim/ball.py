@@ -224,7 +224,27 @@ class BallSim:
             e = s.restitution
             # conversion spin -> velocidad tangencial en el rebote
             spin_impulso = b.spin * 0.0022
-            b.vy = -b.vy * e
+            # UN REBOTE NO PUEDE GANAR ENERGIA
+            # ================================
+            # Cada golpe trae DOS gravedades de la ROM (G1 subiendo, G2 bajando).
+            # Cuando G2 > G1 el pico del rebote crece: la salida se lanza con G1
+            # (mas floja) y el impacto llega con G2 (mas fuerte), asi que
+            # h' = h * e^2 * G2/G1. Medido en la sonda de rebotes (tools/
+            # sonda_rebote.gd) con los golpes 9, 10 y 15 (G1/G2 = 3/56, 2/52 y
+            # 5/52): 0.812 -> 0.860 -> 1.089 -> 1.389 m, o sea la pelota pica
+            # cada vez mas alto y ya no muere.
+            #
+            # La correccion sqrt(G1/G2) deja el pico en e^2 (0.446) sin tocar la
+            # forma subida/bajada de la ROM, y vale 1 cuando G1 >= G2 (los otros
+            # 21 golpes y el saque medido en WRAM, G1=41 / G2=19, no cambian).
+            #
+            # SOLO A PARTIR DEL SEGUNDO REBOTE: el primero es el que la ROM mide
+            # (restitucion pura) y es el que decide si el punto sigue vivo; el
+            # corrector solo tiene que impedir que la serie se desboque.
+            correccion = 1.0
+            if b.bounces > 0:
+                correccion = min(1.0, math.sqrt(b.g1 / max(b.g2, 0.001)))
+            b.vy = -b.vy * e * correccion
             # friccion tangencial
             b.vx *= s.friction
             b.vz *= s.friction
