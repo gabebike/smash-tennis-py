@@ -183,3 +183,28 @@ class Referee:
         """Falta de saque. El announcer dice 'fault!' (segundo saque = doble
         falta, que el manual lo trata como falta directa)."""
         return Call.FAULT
+
+    def arbitrar_saque(self, rebote_x: float, rebote_z: float,
+                       lado_servidor: int, signo_x_saque: float) -> Call | None:
+        """Arbitra el rebote del saque segun las reglas oficiales y del ROM."""
+        from .court import SERVICE_LINE, SINGLES_HALF_W
+        hw = SINGLES_HALF_W
+        margen = 0.08
+
+        # El saque debe cruzar obligatoriamente al campo opuesto
+        if (rebote_z * float(lado_servidor)) >= 0.0:
+            return Call.FAULT
+
+        # Profundidad: debe caer antes de la linea de servicio (6.40 m)
+        if abs(rebote_z) > SERVICE_LINE + margen:
+            return Call.FAULT
+
+        # Lateral: debe ser cruzado (diagonalmente opuesto)
+        if signo_x_saque > 0.0:
+            if rebote_x > margen or rebote_x < -hw - margen:
+                return Call.FAULT
+        else:
+            if rebote_x < -margen or rebote_x > hw + margen:
+                return Call.FAULT
+
+        return None

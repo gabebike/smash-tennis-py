@@ -233,6 +233,8 @@ class Player:
     def intentar_golpe(self, partido, boton: str, dir_apuntado: float = -999.0, potencia_extra: float = 1.0) -> bool:
         if self.caido > 0 or self.swing_t > 0:
             return False
+        if partido.estado.name == 'SAQUE':
+            return False
         b = partido.ball.ball
         d = math.hypot(b.x - self.x, b.z - self.z)
         alcance_max = ALCANCE_BUCEO + RADIO_CUERPO
@@ -357,7 +359,11 @@ class Player:
         # (se ve en diag_puntos: despues de un punto a los 2.6 s_framework el
         # estado volvia a rally con la pelota en z=1.68, y la secuencia se
         # repitia). Medido: 634 golpes acumulados "por punto".
-        if st != Estado.RALLY:
+        if st not in (Estado.RALLY, Estado.SAQUE):
+            return
+
+        if st == Estado.SAQUE:
+            self.ai_posicionar(dt, partido, b)
             return
 
         self.ai_posicionar(dt, partido, b)
@@ -369,9 +375,8 @@ class Player:
         # 29 m/s y a 1 m de la cinta. Medido: el punto se acababa en el
         # primer vaiven, con mediana de 0 golpes por punto.
         #
-        # La regla: si la pelota aun no ha rebotado, esta junto a la red y
-        # va rapido, no se toca. El jugador solo corre 5 m/s.
-        volley = b.bounces > 0 or abs(b.z) > 2.2 or b.speed() < 24.0
+        # Volea solo permitida si la bola ya boto o el jugador esta en la red
+        volley = b.bounces > 0 or abs(self.z) < 4.5
         # Y no se toca una pelota que esta al otro lado de la red. El jugador
         # esta a 0.35 m de la cinta y la raqueta llega 1.4-2.2 m, o sea que
         # sin esta guarda pegaba pelotas situadas en el campo contrario,

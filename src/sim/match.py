@@ -442,9 +442,10 @@ class Partido:
         b.net_tap = 0
         b.in_play = True
         self.ref.ultimo_side = 0
+        era_saque = jugador.sacando
         jugador.sacando = False
         jugador.puede_golpear = False
-        self.estado = Estado.RALLY
+        self.estado = Estado.SAQUE if era_saque else Estado.RALLY
         return idx
 
     # ------------------------------------------------------------------
@@ -491,6 +492,23 @@ class Partido:
 
     def _al_rebotar(self):
         b = self.ball.ball
+        if self.estado == Estado.SAQUE:
+            if b.bounces == 1:
+                srv = self.jugadores[self.serve_index]
+                c_saque = self.ref.arbitrar_saque(b.x, b.z, srv.lado, srv._saque_lado_x)
+                if c_saque is not None:
+                    self.falta_saque()
+                    return
+                else:
+                    self.estado = Estado.RALLY
+                    return
+            elif b.bounces >= 2:
+                if b.crossed_net:
+                    self._gana(self.ultimo_jugador)
+                else:
+                    self._falla(self.ultimo_jugador)
+            return
+
         # SOLO EL PRIMER REBOTE DE CADA GOLPE SE JUEGA LA LINEA (y el resto
         # de llamadas del arbitro). El segundo rebote no decide nada: si el
         # primero era bueno, la pelota seguia viva y el punto es del que
@@ -540,6 +558,8 @@ class Partido:
             # pasaba "1 - equipo" a _punto(), que esperaba un indice de
             # jugador, y el punto acababa yendole al propio servidor.
             self._falla(self.serve_index, referee.Call.FAULT)
+        else:
+            self.preparar_saque()
 
     # ------------------------------------------------------------------
     def _gana(self, ganador_idx: int | None,
