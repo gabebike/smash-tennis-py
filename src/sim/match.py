@@ -83,6 +83,7 @@ class Partido:
         self.ball = BallSim(self.surface)
         self.ref = referee.Referee(dobles)
         self.ultimo_golpe: shots.Shot | None = None
+        self.golpes_totales = 0
         self.ultimo_jugador: int | None = None
         self.punto_ganador: int | None = None
         self.ganador: int | None = None
@@ -136,6 +137,19 @@ class Partido:
             if self.ball.ball.y <= BALL_R and self.ball.ball.vy <= 0.0:
                 self._falla(self.serve_index)
         elif self.estado == Estado.PUNTO:
+            # LA PELOTA SALE DE ESCENA AL ACABAR EL PUNTO (espejo de match.gd).
+            # El original corta la traza del OAM en cuanto acaba el punto y
+            # nunca la deja mas de 3,0 m por detras del fondo ni fuera del
+            # lateral de dobles (traza_pelota/traza.txt, 4843 frames). Aqui se
+            # congela y se deja de dibujar en los mismos limites medidos.
+            b = self.ball.ball
+            if (abs(b.x) > court.COURT_W_DBL * 0.5 + 0.5
+                    or abs(b.z) > court.BASELINE_HALF + 3.0):
+                b.alive = False
+                b.vx = 0.0
+                b.vy = 0.0
+                b.vz = 0.0
+                b.in_play = False
             if self.t > self.punto_t + 2.6:
                 self._siguiente_tras_punto()
 
@@ -266,6 +280,7 @@ class Partido:
                                   jugador.sacando, cerca_red)
         sh = shots.shot(idx)
         self.ultimo_golpe = sh
+        self.golpes_totales += 1
         self.ultimo_jugador = jugador.idx
 
         # --- direccion
