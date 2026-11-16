@@ -67,18 +67,30 @@ def actualizar_audio(p: Partido, audio_mgr: AudioManager | None, state: dict | N
     if not audio_mgr or not p or not state:
         return
 
-    # Impacto de raqueta en la pelota (cada golpe sin excepcion)
+    # Impacto de raqueta en la pelota (cada golpe sin excepcion, con modulacion de pitch segun potencia)
     if p.golpes_totales != state['golpes_totales']:
         state['golpes_totales'] = p.golpes_totales
-        audio_mgr.reproducir_impacto()
+        sh = p.ultimo_golpe if p.ultimo_golpe else {}
+        vel = float(sh.get('speed', 25.0)) if isinstance(sh, dict) else getattr(sh, 'speed', 25.0)
+        p_scale = max(0.78, min(1.20, 0.80 + (vel - 15.0) / (37.0 - 15.0) * 0.35))
+        audio_mgr.reproducir_impacto(p_scale)
 
     # Rebote de la pelota en la pista (sample 26 original del ROM)
     b_bounces = p.ball.bounces if p.ball else 0
     if b_bounces > state['bounces']:
         state['bounces'] = b_bounces
-        audio_mgr.reproducir_rebote()
+        p_rebote = 1.0 + (float(b_bounces - 1) * 0.04)
+        audio_mgr.reproducir_rebote(p_rebote)
     elif b_bounces == 0:
         state['bounces'] = 0
+
+    # Toque con la red (cinta o malla)
+    n_taps = p.ball.net_tap if p.ball else 0
+    if n_taps > state.get('net_tap', 0):
+        state['net_tap'] = n_taps
+        audio_mgr.reproducir_rebote(0.75)
+    elif n_taps == 0:
+        state['net_tap'] = 0
 
     # Llamada o silbato del arbitro (FAULT, OUT, NET, FINAL SET, etc.)
     if p.ref and p.ref.anuncios_totales != state.get('anuncios_totales', 0):
@@ -88,6 +100,10 @@ def actualizar_audio(p: Partido, audio_mgr: AudioManager | None, state: dict | N
     # Ovacion / aplauso del publico al terminar un punto
     if p.estado == Estado.PUNTO and state['estado'] != Estado.PUNTO:
         audio_mgr.reproducir_publico()
+
+    # Jingle de victoria al terminar el partido
+    if p.estado == Estado.FIN_PARTIDO and state['estado'] != Estado.FIN_PARTIDO:
+        audio_mgr.reproducir_jingle_victoria()
 
     state['estado'] = p.estado
 
@@ -246,7 +262,7 @@ def main():
     font_grande = pygame.font.SysFont('consolas', 46, bold=True)
     hud = HUD(fuente)
     audio_mgr = AudioManager()
-    audio_state = {'golpes_totales': 0, 'anuncios_totales': 0, 'bounces': 0, 'estado': -1}
+    audio_state = {'golpes_totales': 0, 'anuncios_totales': 0, 'bounces': 0, 'net_tap': 0, 'estado': -1}
 
     # --autoplay / --dobles / --pista=clave: arrancar sin pasar por el menu.
     # Sirve para ver una demostracion y para hacer capturas de prueba sin

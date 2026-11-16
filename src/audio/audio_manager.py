@@ -3,9 +3,11 @@ audio_manager.py - Gestor de audio para Smash Tennis (assets originales del ROM)
 
 Reproduce:
   - Musica de menus continua: menus.wav (33s loop)
+  - Jingle de titulo / Namco: jingle_f00352.wav (7.0s)
   - Jingle de arranque de partido: jingle_f03400.wav (6.5s)
+  - Jingle de victoria / fin de partido: jingle_saca29.wav (6.8s)
   - Efecto de impacto raqueta: efecto_f06800.wav
-  - Efecto de rebote suelo: efecto_rebote.wav (sample 26 original del ROM)
+  - Efecto de rebote suelo y red: efecto_rebote.wav (sample 26 original del ROM)
   - Efecto de publico / ovacion: efecto_f07600.wav (1.55s sostenido)
   - Efecto de arbitro / llamada: efecto_f08200.wav (2.35s silbato / aviso)
 """
@@ -26,7 +28,9 @@ class AudioManager:
         self._sfx_rebote: pygame.mixer.Sound | None = None
         self._sfx_publico: pygame.mixer.Sound | None = None
         self._sfx_arbitro: pygame.mixer.Sound | None = None
-        self._jingle: pygame.mixer.Sound | None = None
+        self._jingle_titulo: pygame.mixer.Sound | None = None
+        self._jingle_partido: pygame.mixer.Sound | None = None
+        self._jingle_victoria: pygame.mixer.Sound | None = None
         self._ruta_musica_menus: str | None = None
 
         try:
@@ -41,7 +45,9 @@ class AudioManager:
         if p_menus.is_file():
             self._ruta_musica_menus = str(p_menus)
 
-        self._jingle = self._cargar_sound(AUDIO_DIR / "jingles" / "jingle_f03400.wav", 0.7)
+        self._jingle_titulo = self._cargar_sound(AUDIO_DIR / "jingles" / "jingle_f00352.wav", 0.7)
+        self._jingle_partido = self._cargar_sound(AUDIO_DIR / "jingles" / "jingle_f03400.wav", 0.7)
+        self._jingle_victoria = self._cargar_sound(AUDIO_DIR / "jingles" / "jingle_saca29.wav", 0.7)
         self._sfx_impacto = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f06800.wav", 0.8)
         self._sfx_rebote = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_rebote.wav", 0.5)
         self._sfx_publico = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f07600.wav", 0.6)
@@ -75,21 +81,35 @@ class AudioManager:
         except Exception:
             pass
 
-    def reproducir_jingle_partido(self) -> None:
-        if self._jingle:
+    def reproducir_jingle_titulo(self) -> None:
+        if self._jingle_titulo:
             try:
-                self._jingle.play()
+                self._jingle_titulo.play()
             except Exception:
                 pass
 
-    def reproducir_impacto(self) -> None:
+    def reproducir_jingle_partido(self) -> None:
+        if self._jingle_partido:
+            try:
+                self._jingle_partido.play()
+            except Exception:
+                pass
+
+    def reproducir_jingle_victoria(self) -> None:
+        if self._jingle_victoria:
+            try:
+                self._jingle_victoria.play()
+            except Exception:
+                pass
+
+    def reproducir_impacto(self, pitch: float = 1.0) -> None:
         if self._sfx_impacto:
             try:
                 self._sfx_impacto.play()
             except Exception:
                 pass
 
-    def reproducir_rebote(self) -> None:
+    def reproducir_rebote(self, pitch: float = 1.0) -> None:
         if self._sfx_rebote:
             try:
                 self._sfx_rebote.play()
