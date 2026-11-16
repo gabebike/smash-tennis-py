@@ -52,6 +52,9 @@ class AudioManager:
         self._sfx_rebote = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_rebote.wav", 0.5)
         self._sfx_publico = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f07600.wav", 0.6)
         self._sfx_arbitro = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_f08200.wav", 0.8)
+        self._sfx_cursor = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_cursor.wav", 0.6)
+        self._sfx_confirmar = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_confirmar.wav", 0.7)
+        self._sfx_cancelar = self._cargar_sound(AUDIO_DIR / "efectos" / "efecto_cancelar.wav", 0.7)
 
     def _cargar_sound(self, path: Path, vol: float = 1.0) -> pygame.mixer.Sound | None:
         if not path.is_file():
@@ -127,5 +130,26 @@ class AudioManager:
         if self._sfx_arbitro:
             try:
                 self._sfx_arbitro.play()
+            except Exception:
+                pass
+
+    def reproducir_cursor(self) -> None:
+        if self._sfx_cursor:
+            try:
+                self._sfx_cursor.play()
+            except Exception:
+                pass
+
+    def reproducir_confirmar(self) -> None:
+        if self._sfx_confirmar:
+            try:
+                self._sfx_confirmar.play()
+            except Exception:
+                pass
+
+    def reproducir_cancelar(self) -> None:
+        if self._sfx_cancelar:
+            try:
+                self._sfx_cancelar.play()
             except Exception:
                 pass

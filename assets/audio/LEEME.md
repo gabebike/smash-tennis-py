@@ -25,6 +25,9 @@ scripts de Mesen2 y convertido a WAV sin remuestrear.
 | `efectos/efecto_rebote.wav` | 0,02 s | sample 26 (0x9002) de la tabla BRR del ROM en RAM APU. Rebote seco en pista. |
 | `efectos/efecto_f07600.wav` | 1,6 s | frame 7600, mismo partido. Ovación / aplauso del público en punto ganado. |
 | `efectos/efecto_f08200.wav` | 2,4 s | frame 8200, mismo partido. Silbato / llamada del árbitro (FAULT, OUT, etc.). |
+| `efectos/efecto_cursor.wav` | 0,05 s | sample 28 (0x98CC) de la tabla BRR del ROM. Beep de movimiento de cursor en menús. |
+| `efectos/efecto_confirmar.wav` | 0,10 s | sample 27 (0x917C) de la tabla BRR del ROM. Sonido de confirmación / selección de opción. |
+| `efectos/efecto_cancelar.wav` | 0,10 s | sample 29 (0x9C1A) de la tabla BRR del ROM. Sonido de retroceso / cancelación en menús. |
 
 ## Cómo se midió que son distintos
 
