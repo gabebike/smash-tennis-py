@@ -391,8 +391,11 @@ class Partido:
         #   elevacion: siempre que haga falta, este donde este el jugador.
         #              Un golpe desde detras de la linea necesita MAS
         #              elevacion, no menos.
-        #   velocidad: si y solo si estas dentro de la pista. Desde detras de
-        #              la linea de fondo se puede pegar fuerte.
+        #   velocidad: SIEMPRE, tambien detras de la linea de fondo.  Antes
+        #              solo si dentro (|z| < BASELINE_HALF): los golpes
+        #              con la pelota en |z| >= 11,885 quedaban sin tope y
+        #              el primer bote se iba hasta 12,6 m mas alla (63 de
+        #              285 salian por FONDO, medido con tools/sonda_golpes.gd).
         # --- RAMPA DE VELOCIDAD DE RALLY (del prototipo)
         #
         # El prototipo sube la velocidad en cada golpe: de 11 a 15 px/frame con
@@ -428,8 +431,13 @@ class Partido:
                 d_t = max(0.35, min(d_red, 20.0))
                 t_red = d_t / vh
                 x_red = b.x + ux * d_t * (1.0 if uz >= 0 else -1.0)
-                spin_ef = abs(sh.spin * (0.75 + 0.50 * (jugador.ch.spin - 0.75) / 0.20))
-                g_ef = g1 + 0.0022 * spin_ef * vh
+                # SIN MAGNUS EN LA PELOTA: medido en el ROM, K=0 (el
+                # topspin de la ROM es la conmutacion G1/G2, no una fuerza
+                # aerodinamica).  Con 0.0022*spin*vh la prediccion de vuelo
+                # se quedaba 6-8% corta (t_vuelo real > t_pred en todos los
+                # golpes, medido con tools/sonda_golpes.gd) y el tope de
+                # alcance no cortaba lo suficiente.  Espejo de match.gd.
+                g_ef = g1
                 vy_nec = ((court.net_top_at(x_red) + 0.38 - b.y) / t_red
                           + 0.5 * g_ef * t_red)
                 vy_fin = vy_nec - vy_in * 0.18
@@ -437,16 +445,29 @@ class Partido:
                     if vy_fin > sp * 0.77:
                         sp = vy_fin / 0.75
                     la = max(la, math.asin(min(0.77, vy_fin / sp)))
-            if dentro:
-                espacio = court.BASELINE_HALF + max(0.35, d_red) - 0.7
-                v_h = sp * math.cos(la)
-                v_y = sp * math.sin(la) + vy_in * 0.18
-                alcance = v_h * (v_y + math.sqrt(
-                    max(0.0, v_y * v_y + 2 * g_ef * max(0.05, b.y)))) / g_ef
-                if alcance > espacio > 0.5:
-                    nuevo_sp = sp * math.sqrt(espacio / max(0.1, alcance))
-                    if sp > 1.0 and (nuevo_sp * math.sin(la) + vy_in * 0.18) >= (vy_fin if vy_fin > 0 else 0):
-                        sp = nuevo_sp
+            # EL TOPE DE PROFUNDIDAD VA SIEMPRE, TAMBIEN DETRAS DE LA
+            # LINEA DE FONDO: antes solo se aplicaba si dentro (|z| <
+            # BASELINE_HALF) y los golpes con la pelota en |z| >= 11,885
+            # quedaban sin tope (63 de 285 salian por FONDO, medido con
+            # tools/sonda_golpes.gd).  Espejo de match.gd.
+            espacio = court.BASELINE_HALF + max(0.35, d_red) - 0.7
+            v_h = sp * math.cos(la)
+            v_y = sp * math.sin(la) + vy_in * 0.18
+            # ALCANCE REAL CON LAS DOS GRAVEDADES DE LA ROM: la pelota
+            # sube con G1 y baja con G2, o sea v_h*v_y*(1/G1 +
+            # 1/sqrt(G1*G2)), no v_h*2*v_y/G1.  Con G2 < G1 el tope
+            # anterior se quedaba corto en (1+sqrt(G1/G2))/2 - 1 (27%
+            # con 48/20) y el primer bote caia fuera de fondo.  Espejo
+            # de match.gd (golpear).
+            vy_pos = max(0.0, v_y)
+            t1 = vy_pos / max(0.001, g_ef)
+            h_ap = max(0.0, b.y) + vy_pos * vy_pos / (2 * max(0.001, g_ef))
+            t2 = math.sqrt(2 * h_ap / max(0.001, g2))
+            alcance = v_h * (t1 + t2)
+            if alcance > espacio > 0.5:
+                nuevo_sp = sp * math.sqrt(espacio / max(0.1, alcance))
+                if sp > 1.0 and (nuevo_sp * math.sin(la) + vy_in * 0.18) >= (vy_fin if vy_fin > 0 else 0):
+                    sp = nuevo_sp
 
         # Impacto preciso con la raqueta: alinear la pelota con el punto de contacto
         r_impacto = jugador.pos_raqueta(b.x, b.z)

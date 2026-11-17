@@ -190,30 +190,30 @@ class BallSim:
     # ------------------------------------------------------------------
     def _resolver_red(self, b: Ball):
         from .court import net_top_at
-        b.z = 0.0
-        b.touched_net = True
-        b.net_tap += 1
-        # tras chocar con la red hay que ignorar los siguientes subpasos: la
-        # pelota rebota y volveria a "cruzar" el plano z=0
-        self._net_skip = 4
-        y = b.y
         h = net_top_at(b.x)
-        if y <= h * 0.55:
-            # golpe fuerte contra la red: rebota para atras
-            b.vz = -b.vz * 0.30
-            b.vy = min(b.vy * 0.25, 0.4)
-            b.vx *= 0.55
-            self.events.append('net_hard')
-        elif y <= h:
-            # cinta: puede pasar de largo
-            b.vz *= 0.12
-            b.vy = max(b.vy * 0.20, 0.55)
-            b.vx *= 0.80
-            self.events.append('net_cord')
+        if b.y <= h:
+            b.z = 0.0
+            b.touched_net = True
+            b.net_tap += 1
+            # tras chocar con la red hay que ignorar los siguientes subpasos: la
+            # pelota rebota y volveria a "cruzar" el plano z=0
+            self._net_skip = 4
+            if b.y <= h * 0.55:
+                # golpe fuerte contra la red: rebota para atras
+                b.vz = -b.vz * 0.30
+                b.vy = min(b.vy * 0.25, 0.4)
+                b.vx *= 0.55
+                self.events.append('net_hard')
+            else:
+                # cinta: puede pasar de largo
+                b.vz *= 0.12
+                b.vy = max(b.vy * 0.20, 0.55)
+                b.vx *= 0.80
+                self.events.append('net_cord')
+            b.spin *= 0.5
         else:
             b.crossed_net = True
             self.events.append('net_pass')
-        b.spin *= 0.5
 
     # ------------------------------------------------------------------
     def _resolver_suelo(self, b: Ball):

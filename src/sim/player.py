@@ -238,6 +238,13 @@ class Player:
         b = partido.ball.ball
         d = math.hypot(b.x - self.x, b.z - self.z)
         alcance_max = ALCANCE_BUCEO + RADIO_CUERPO
+        # LA DIRECCION SE COGE ANTES DE BUCear.  Si la pelota esta fuera del
+        # alcance de pie (1,50 m) se bucea, y bucear() pisa dir_actual con la
+        # direccion A LA PELOTA (atan2(dx,dz)).  Al no haber return, el golpe
+        # se ejecutaba con esa direccion y no con la de _apuntar(): medido con
+        # tools/sonda_golpes.gd (Godot), 116 de 141 golpes usaban un angulo
+        # distinto del apuntado y 85 de 242 acababan fuera por LATERAL.
+        dir_entrada = dir_apuntado if dir_apuntado != -999.0 else self.dir_actual
         if not self.puede_alcanzar(b.x, b.z, b.y):
             if d <= alcance_max and b.y >= ALT_MIN_CONTACTO and b.y <= 1.65 and self.dive_t <= 0.0:
                 self.bucear(b.x, b.z)
@@ -261,7 +268,7 @@ class Player:
         alcance = self.alcance_efectivo()
         rel = d / max(alcance, 0.01)
         self.ultimo_fue_alcance = (rel > 0.65 or self.dive_t > 0.0)
-        dir_final = dir_apuntado if dir_apuntado != -999.0 else self.dir_actual
+        dir_final = dir_entrada
         self.dir_actual = dir_final
         idx = partido.golpear(self, boton, dir_final,
                               potencia_extra=(0.94 + 0.06 * (1.0 - min(1.0, rel))) * potencia_extra * sweet_factor)
@@ -495,25 +502,29 @@ class Player:
         # original son golpes casi rectos (11% lateral, ~7 grados). Con el
         # 55% de antes (2,26 m) mas la dispersion real (sigma 1,6 m a 17 m
         # de vuelo) la pelota caia 0,4-0,7 m fuera del costado en 121 de 268
-        # puntos (45%: GORO 80 + WALL 41). El vuelo es de 16-18 m, no de
-        # los 13 m que asume el angulo: cada metro de centro de apuntado se
-        # paga 1,3 m en el rebote.
+        # puntos (45%: GORO 80 + WALL 41). Con el largo nominal del vuelo
+        # (ver abajo) el bote cae donde se apunta: un metro de centro de
+        # apuntado es un metro en el rebote.
         objetivo_x = signo * hw * self.rng.uniform(0.03, 0.30)
         objetivo_z = -(self.rng.uniform(5.5, 10.5) * self.lado)
 
-        # EL ANGULO SE CALCULA CONTRA UN LARGO NOMINAL DE VUELO (~13 m), no
-        # contra la distancia al objetivo. La direccion solo controla el
-        # LATERAL: el largo lo decide la fisica del golpe (velocidad,
-        # elevacion, rebote), que _apuntar no conoce. Con atan2(dx, dz) el
-        # mismo objetivo lateral daba un angulo 2-3 veces mayor cuando el
-        # objetivo estaba cerca (dz=5,5) que cuando estaba lejos (dz=16):
-        # medido, los 34+33 GORO de 243 puntos salian todos de golpes bajos
-        # (altura 0,59-0,62) con elevacion forzada, vuelo de 16-18 m y
-        # 27-38% de velocidad lateral. Con el largo nominal el lateral
-        # aterriza donde se apunta.
+        # EL ANGULO SE CALCULA CONTRA EL LARGO NOMINAL DEL VUELO, que es el
+        # tope de profundidad de golpear() (BASELINE_HALF + d_red - 0,7):
+        # la pelota se frena para botar cerca de la linea rival, asi que
+        # ese es el vuelo que hay que asumir. Antes eran 13 m fijos y el
+        # vuelo real es de 16-24 m: el lateral se sobrepasaba un 23-85% y
+        # el bote caia fuera por el costado aunque el objetivo estuviera
+        # dentro (medido con tools/sonda_golpes.gd: los outs salian con
+        # 10-23 grados y t_vuelo == t_pred, o sea fallaba la PUNTERIA, no
+        # la fisica). La direccion solo controla el LATERAL: el largo lo
+        # decide la fisica del golpe, que _apuntar no conoce. Con
+        # atan2(dx, dz) el mismo objetivo lateral daba un angulo 2-3 veces
+        # mayor cuando el objetivo estaba cerca (dz=5,5) que cuando estaba
+        # lejos (dz=16).
         dx = objetivo_x - self.x
         dz = objetivo_z - self.z
-        ang = math.atan2(dx, -13.0 * self.lado)
+        r_nom = max(8.0, court.BASELINE_HALF + abs(b.z) - 0.7)
+        ang = math.atan2(dx, -r_nom * self.lado)
 
         # TOPE DE ANGULO LATERAL. La medida del original (89% de la
         # velocidad en profundidad, 11% lateral = 6,3 grados) describe
@@ -546,7 +557,8 @@ class Player:
             if viene_a_mi:
                 obj = intercepcion(b, self.lado, self.x, self.z,
                                    VEL_BASE * self.vel * 0.95, 2.5,
-                                   partido.surface)
+                                   partido.surface,
+                                   abs(self.z) < 4.5)
                 if obj is not None:
                     bx_obj = float(obj[0])
                     bz_obj = float(obj[1])
@@ -615,7 +627,7 @@ def dt_safe() -> float:
 # ----------------------------------------------------------------------
 def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
                  v_jug: float = 4.4, max_t: float = 2.5,
-                 superficie=None):
+                 superficie=None, permite_volea: bool = True):
     """Donde va a jugar este jugador. Devuelve (x, z, es_fondo) o None.
 
     ANTES devolvia el PRIMER punto del vuelo que caia en el lado del jugador
@@ -649,6 +661,14 @@ def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
     Medido: el sesgo del saque daba 0% en vez del 96% anterior, o sea al
     reves, porque el receptor llegaba tarde a todas partes.
 
+    Y SOLO PROPOSE VOLEAS DONDE SE PUEDE VOLEAR: la regla del golpe
+    (b.bounces > 0 o |z| del jugador < 4.5) prohibe pegarle a un balon que
+    aun no ha botado a un jugador de fondo.  Sin esta guarda el predictor
+    devolvia el primer punto alcanzable EN EL AIRE (56 de 67 casos medidos
+    con tools/sonda_golpes.gd en Godot), el receptor corria a por el -la
+    pelota pasaba a 0,00 m del punto predicho pero el jugador estaba a
+    3,65 m- y no podia pegarle ni antes ni despues.  Espejo de player.gd.
+
     Devuelve (x, z, es_fondo) para que el llamante sepa si el punto es
     antes o despues del rebote.
     """
@@ -674,6 +694,12 @@ def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
     x, y, z = b.x, b.y, b.z
     vx, vy, vz = b.vx, b.vy, b.vz
     spin = b.spin
+    # LAS MISMAS GRAVEDADES DUALES G1/G2 QUE LA PELOTA REAL (ball.step):
+    # G1 subiendo, G2 bajando.  Con G fija = 32 el punto de cruce salia
+    # desviado y el receptor se colocaba a 1,77 m (mediana) de donde caia
+    # la bola de verdad.  Espejo de player.gd (intercepcion).
+    g1m, g2m = b.g1, b.g2
+    nb = 0
     dt = 1 / 120
     pasos = int(max_t / dt)
     v_jug = max(3.5, v_jug)
@@ -686,7 +712,7 @@ def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
         sp = math.sqrt(vx * vx + vy * vy + vz * vz)
         kk = kd * sp
         vx += -kk * vx * dt
-        vy += (-G - kk * vy) * dt
+        vy += (-(g1m if vy >= 0.0 else g2m) - kk * vy) * dt
         vz += -kk * vz * dt
         x += vx * dt
         y += vy * dt
@@ -698,6 +724,11 @@ def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
             if z * lado > 0.5:
                 reboto = True
             vy = -vy * e
+            # y la misma correccion sqrt(G1/G2) a partir del SEGUNDO rebote
+            # (ball._resolver_suelo: el primero es restitucion pura)
+            if nb > 0:
+                vy *= min(1.0, math.sqrt(g1m / max(g2m, 0.001)))
+            nb += 1
             vx *= fric
             vz *= fric
             # topspin acelera hacia delante, backspin frena
@@ -707,7 +738,8 @@ def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
             # pelota casi muerta: el punto ya no va a ningun sitio
             if vy < 0.25 and abs(vz) < 0.4:
                 break
-        elif z * lado > 0.30 and ALT_MIN_CONTACTO <= y <= 1.75:
+        elif (reboto or permite_volea or abs(z) < 4.5) \
+                and z * lado > 0.30 and ALT_MIN_CONTACTO <= y <= 1.75:
             d = math.hypot(x - px, z - pz)
             t_llegada = d / v_jug
             if t_llegada <= t:
