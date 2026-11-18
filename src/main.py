@@ -167,25 +167,13 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
     # pelota, que se dibuja unas 3 veces su tamano real, los personajes se
     # agrandan para que se vean. Se usa 2.4 m: algo menos que la medida,
     # porque en la copia de video la relacion de aspecto viene algo estirada.
-    for j in sorted(p.jugadores, key=lambda j: j.z):
+    def _dibuja_jugador(j):
         sx, sy, _e = cam.proyectar(j.x, j.z)
         alto = 2.40 * cam.px_m_vertical(j.z)
-        # sprite_jugador pide la ALTURA EN PIXELES, no un entero de escala.
-        # Antes era esc = int(round(alto/20)) con un sprite de 20*esc px, y eso
-        # cuantizaba el tamano a saltos del 33%: un jugador de 36 px se
-        # dibujaba a 40 px y uno de 44 px tambien a 40. Al moverse por la
-        # pista le cambiaba el cuerpo de golpe.
         sp = sprites.sprite_jugador(j.ch, alto)
-        # La sombra va en el SUELO, en sy, y aparte del cuerpo: una sombra esta
-        # en el suelo aunque el jugador este en el aire. Antes estaba dentro
-        # del sprite, y ademas el lienzo del sprite era mas alto que el cuerpo
-        # (170 px de lienzo para 112 px de cuerpo), con lo que los pies quedaban
-        # 57 px por encima del suelo y el jugador flotaba.
         sh = sprites.sombra_jugador(alto, sp.get_width() * 0.9)
         screen.blit(sh, (sx - sh.get_width() // 2,
                          sy - sh.get_height() // 2))
-        # El sprite mide EXACTAMENTE el cuerpo, con los pies en su ultima fila,
-        # asi que get_height() es la altura del cuerpo y los pies caen en sy.
         screen.blit(sp, (sx - sp.get_width() // 2, sy - sp.get_height()))
         if j.swing_t > 0:
             fase = 1.0 - (j.swing_t / 0.30)
@@ -193,28 +181,27 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
             screen.blit(rq, (sx + sp.get_width() // 5,
                              sy - sp.get_height() + 6))
 
-    # pelota
-    #
-    # MULTIPLICADOR DE TAMANO: 1.53 veces su diametro real.
-    #
-    # El valor inicial era 3.0. Se ha ido bajando a pedimento:
-    #     3.00  ->  un 15% mas chica  ->  2.55  (3.00 * 0.85)
-    #     2.55  ->  un 40% mas chica  ->  1.53  (2.55 * 0.60)
-    # O sea un 49% mas pequena que al principio, contando las dos reducciones.
-    #
-    # Medido en el original: el blob amarillo ocupa de 3 a 7 px en la pantalla
-    # de 256x224, y con 16.4 px/m de altura eso son de 0.18 a 0.43 m, cuando
-    # una pelota de tenis real mide 0.067 m. A tamano real aqui quedaria en un
-    # pixel y no se veria, asi que el multiplicador no es 1.
-    b = p.ball.ball
-    sx, sy, _e = cam.proyectar_y(b.x, b.z, b.y)
-    esc = max(1, int(round(2 * BALL_R * 1.53 * cam.px_m_vertical(b.z))))
-    if sy < 2:
-        # Radar indicador OAM: flecha hacia abajo en el margen superior
-        cx = max(8, min(cam.w - 8, sx))
-        pygame.draw.polygon(screen, (255, 240, 96), [(cx - 2, 4), (cx + 2, 4), (cx, 7)])
-    else:
-        screen.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
+    def _dibuja_pelota():
+        b = p.ball.ball
+        sx, sy, _e = cam.proyectar_y(b.x, b.z, b.y)
+        esc = max(1, int(round(2 * BALL_R * 1.53 * cam.px_m_vertical(b.z))))
+        if sy < 2:
+            cx = max(8, min(cam.w - 8, sx))
+            pygame.draw.polygon(screen, (255, 240, 96), [(cx - 2, 4), (cx + 2, 4), (cx, 7)])
+        else:
+            screen.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
+
+    # OAM Z-ORDERING DINAMICO (espejo exacto de Godot)
+    elementos = [{'tipo': 'j', 'z': j.z, 'ref': j} for j in p.jugadores]
+    if p.ball and p.ball.ball:
+        elementos.append({'tipo': 'b', 'z': p.ball.ball.z})
+    elementos.sort(key=lambda el: el['z'])
+
+    for el in elementos:
+        if el['tipo'] == 'j':
+            _dibuja_jugador(el['ref'])
+        else:
+            _dibuja_pelota()
 
     hud.dibujar(screen, p, fuente)
     pygame.display.flip()
