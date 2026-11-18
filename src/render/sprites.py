@@ -1,3 +1,17 @@
+
+_JUEZ_CACHE = {}
+
+def _cargar_sprite_juez(nombre: str):
+    if nombre not in _JUEZ_CACHE:
+        ruta = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'sprites', nombre)
+        if os.path.exists(ruta):
+            try:
+                _JUEZ_CACHE[nombre] = pygame.image.load(ruta).convert_alpha()
+            except Exception:
+                _JUEZ_CACHE[nombre] = None
+        else:
+            _JUEZ_CACHE[nombre] = None
+    return _JUEZ_CACHE[nombre]
 """
 sprites.py - Generacion de sprites y fondo.
 
@@ -308,6 +322,23 @@ def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
 
     # Las marcas de fondo (en el centro de la linea de fondo) NO se dibujan:
     # en la vista de atras del original quedan ocultas por los jugadores.
+
+    # Jueces de linea y de silla (espejo exacto de Godot court_view)
+    try:
+        px, py = cam.pan_px() if hasattr(cam, 'pan_px') else (int(round(cam.pan_x)), int(round(cam.pan_y)))
+        juez_izq = _cargar_sprite_juez(f'juez_izq_{court_key}.png')
+        if juez_izq is None:
+            juez_izq = _cargar_sprite_juez('juez_izq_noche.png')
+        if juez_izq:
+            screen.blit(juez_izq, (-73 + px, py))
+
+        juez = _cargar_sprite_juez(f'juez_{court_key}.png')
+        if juez is None:
+            juez = _cargar_sprite_juez('juez_noche.png')
+        if juez:
+            screen.blit(juez, (251 + px, 47 + py))
+    except Exception:
+        pass
 
 
 def dibujar_red(screen: Surface, cx: int, y: int, w: int, altura_px: float):
