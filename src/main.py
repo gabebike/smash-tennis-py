@@ -209,7 +209,12 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
     b = p.ball.ball
     sx, sy, _e = cam.proyectar_y(b.x, b.z, b.y)
     esc = max(1, int(round(2 * BALL_R * 1.53 * cam.px_m_vertical(b.z))))
-    screen.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
+    if sy < 2:
+        # Radar indicador OAM: flecha hacia abajo en el margen superior
+        cx = max(8, min(cam.w - 8, sx))
+        pygame.draw.polygon(screen, (255, 240, 96), [(cx - 2, 4), (cx + 2, 4), (cx, 7)])
+    else:
+        screen.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
 
     hud.dibujar(screen, p, fuente)
     pygame.display.flip()
