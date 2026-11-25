@@ -51,6 +51,46 @@ class Equipo:
     sets_ganados: int = 0
 
 
+def vy_necesaria_red(alto: float, b_y: float, t: float, g1: float,
+                     g2: float, con_g2: bool) -> float:
+    """Velocidad vertical inicial minima para cruzar la red a >= alto.
+
+    El modelo viejo mide todo el vuelo hasta la cinta con g1, pero la
+    integracion real de la pelota usa g1 subiendo y g2 BAJANDO (ball.py:
+    cur_g = g1 if vy >= 0 else g2), y hay pares de la ROM como (16, 48)
+    en los que la caida es 3 veces mas rapida de lo que la guarda
+    asumia.  Medido con diag_mira_red.py (semilla 1001): la guarda
+    prometia 1,67 m de paso y la pelota cruzaba a 0,54 m contra 0,93 de
+    red -> falta NET.
+
+    con_g2=False (IA y saque, calibrados contra los aterrizajes del ROM
+    con el modelo viejo) devuelve EXACTAMENTE el calculo de siempre, la
+    misma expresion bit a bit.  Solo el golpe con objetivo del mando
+    (alc_obj != None en golpear) pasa con_g2=True.  Espejo de
+    match.gd::vy_necesaria_red.
+    """
+    u1 = (alto - b_y) / t + 0.5 * g1 * t
+    if not con_g2 or g2 <= g1 or u1 >= g1 * t:
+        # modelo viejo: o no cambia nada (g2 <= g1 la caida es mas lenta
+        # y u1 es cota por debajo), o la pelota no llega a apexar antes
+        # de la cinta y g2 no se entera.
+        return u1
+    # La pelota apexa antes de la red: hay que invertir y(t) con la
+    # caida en g2.  f(u) = y(t) - alto es una cuadratica con a < 0
+    # (g2 > g1), f(0) = c y f(g1*t) > 0 (por la condicion u1 < g1*t),
+    # asi que tiene dos raices positivas y vale entre ellas: la MENOR es
+    # la velocidad minima que pasa la cinta.
+    a = (g1 - g2) / (2.0 * g1 * g1)
+    bco = g2 * t / g1
+    c = b_y - 0.5 * g2 * t * t - alto
+    if c >= 0.0:
+        # ni siquiera un lanzamiento en plano pasa por debajo: no hay
+        # nada que subir (ademas u1 < 0 y el guard ya no sube nada).
+        return u1
+    disc = bco * bco - 4.0 * a * c
+    return (-bco + math.sqrt(disc)) / (2.0 * a)
+
+
 class Partido:
     def __init__(self, n_humanos: int = 1, dobles: bool = False,
                  court_key: str = 'hard', sets_a_ganar: int = 2,
@@ -70,9 +110,11 @@ class Partido:
 
         # equipos
         if not chars:
-            chars = [self.rng.randi_range(0, 19) for _ in range(4)]
+            chars = []
+        while len(chars) < (4 if self.dobles else 2):
+            chars.append(self.rng.randi_range(0, 19))
         self.equipos = [Equipo(), Equipo()]
-        self._asignar_players(chars[:4])
+        self._asignar_players(chars[:4 if self.dobles else 2])
 
         self.serve_index = 0
         self.primer_saque = True
@@ -89,6 +131,7 @@ class Partido:
         self.ganador: int | None = None
         self.tiebreak = False
         self.turnos_cambio = 0
+        self.juegos_jugados = 0
         self.log: list[str] = []
         self.strobo = False
 
@@ -419,6 +462,33 @@ class Partido:
         g1 = min(48.0, max(16.0, g_par[0] * (court.G_JUEGO / 32.0)))
         g2 = min(48.0, max(16.0, g_par[1] * (court.G_JUEGO / 32.0)))
 
+        # GOLPE CON OBJETIVO DEL MANDO (la persona, ver intentar_golpe):
+        # se lee aqui arriba porque el arrastre de impacto y la guarda de
+        # red lo usan ANTES de que el bucle lea el tope.  La IA va con
+        # _alcance_obj = None (lo borra _apuntar) y no entra en ninguna
+        # de las dos ramas nuevas: su comportamiento es el de siempre,
+        # calibrado contra los aterrizajes del ROM.  Espejo de match.gd.
+        prof = None if (jugador.sacando or jugador.en_saque) \
+            else getattr(jugador, '_prof_obj', None)
+        alc_obj = None if prof is None \
+            else getattr(jugador, '_alcance_obj', None)
+        con_obj = alc_obj is not None and alc_obj > 0.35
+        impacto_hecho = False
+        if con_obj:
+            # EL ARRASTRE DE IMPACTO ANTES DE MIRAR NADA.  golpear()
+            # arrastra la pelota un 65% hacia la raqueta (al final del
+            # metodo), y d_red, la guarda de red y el tope se calculaban
+            # contra la posicion VIEJA: con el jugador detras de la
+            # pelota todo salia 0,8-1,0 m mas corto de lo que el vuelo
+            # real recorre (medido con diag_mira_red.py: la devolucion
+            # aterriza corta y hasta se va contra la red).  Aqui se
+            # arrastra PRIMERO y todo lo demas mide la posicion de la
+            # que la pelota saldra.  Espejo de match.gd.
+            r_imp = jugador.pos_raqueta(b.x, b.z)
+            b.x = r_imp[0] * 0.65 + b.x * 0.35
+            b.z = r_imp[2] * 0.65 + b.z * 0.35
+            impacto_hecho = True
+
         d_red = abs(b.z)
         vy_in = b.vy
         dentro = d_red < court.BASELINE_HALF
@@ -438,8 +508,9 @@ class Partido:
                 # golpes, medido con tools/sonda_golpes.gd) y el tope de
                 # alcance no cortaba lo suficiente.  Espejo de match.gd.
                 g_ef = g1
-                vy_nec = ((court.net_top_at(x_red) + 0.38 - b.y) / t_red
-                          + 0.5 * g_ef * t_red)
+                vy_nec = vy_necesaria_red(
+                    court.net_top_at(x_red) + 0.38, b.y, t_red, g1, g2,
+                    con_obj)
                 vy_fin = vy_nec - vy_in * 0.18
                 if vy_fin > 0:
                     if vy_fin > sp * 0.77:
@@ -450,7 +521,43 @@ class Partido:
             # BASELINE_HALF) y los golpes con la pelota en |z| >= 11,885
             # quedaban sin tope (63 de 285 salian por FONDO, medido con
             # tools/sonda_golpes.gd).  Espejo de match.gd.
-            espacio = court.BASELINE_HALF + max(0.35, d_red) - 0.7
+            #
+            # AHORA el objetivo es la profundidad que pidio _apuntar()
+            # (PROF_ROM = 7 m pasada la red, medida en el ROM: mediana
+            # 7,06 m) y NO la linea de fondo.  Medido antes del cambio:
+            # el tope viejo clavaba el bote en 0,7 m de la linea
+            # (v = 0,94, p75..p95 = 0,93-0,94) con 14% por el costado,
+            # mientras el ROM aterriza a v p50 = 0,59 con 0% (HALLAZGOS
+            # 35.3).  Como prof <= BASELINE_HALF - 0,7, el espacio nuevo
+            # es SIEMPRE menor o igual que el viejo: no puede aparecer
+            # ningun FONDO nuevo, y el caso de pelota ya cruzada (que el
+            # viejo media mal, con espacio de mas) ahora sale corto.
+            # (La rama alc_obj de abajo fija el espacio en la distancia
+            # hasta el OBJETIVO, que puede ser un poco mayor que d_red+prof
+            # por lo diagonal, pero el bote acaba EN ese objetivo y su
+            # profundidad esta clampada a PROF_MAX_ROM = 11,185 < 11,885,
+            # asi que tampoco inventa FONDO: lo comprueba
+            # landings_nosotros.py.)
+            # El SAQUE no cambia: su objetivo es el cuadro de servicio
+            # (6,40 m) y no pasa por _apuntar(), asi que _prof_obj no
+            # le corresponde.  Espejo de match.gd.
+            # (prof/alc_obj/con_obj se leen arriba, antes del bucle:
+            # el bucle no los modifica y la guarda de red los necesita
+            # antes).  Espejo de match.gd.
+            if prof is None:
+                espacio = court.BASELINE_HALF + max(0.35, d_red) - 0.7
+            elif con_obj:
+                # EL TOPE ES LA DISTANCIA REAL HASTA EL OBJETIVO.  alcance
+                # (mas abajo) es el vuelo HORIZONTAL completo, o sea la
+                # diagonal: con solo d_red + prof (la profundidad) un
+                # objetivo al costado se recortaba contra una distancia
+                # menor que la que hay que volar y aterrizaba corto en las
+                # dos coordenadas (medido con diag_mira.py: err.z -0,61 m
+                # en la esquina derecha, -1,00 en la izquierda).  Ver
+                # player.py::apuntar_a.  Espejo de match.gd.
+                espacio = alc_obj
+            else:
+                espacio = max(0.35, d_red) + prof
             v_h = sp * math.cos(la)
             v_y = sp * math.sin(la) + vy_in * 0.18
             # ALCANCE REAL CON LAS DOS GRAVEDADES DE LA ROM: la pelota
@@ -466,13 +573,47 @@ class Partido:
             alcance = v_h * (t1 + t2)
             if alcance > espacio > 0.5:
                 nuevo_sp = sp * math.sqrt(espacio / max(0.1, alcance))
-                if sp > 1.0 and (nuevo_sp * math.sin(la) + vy_in * 0.18) >= (vy_fin if vy_fin > 0 else 0):
+                # EL GUARD TIENE QUE MIRAR EL PASO POR LA RED DE LA
+                # VELOCIDAD YA RECORTADA.  vy_fin se calcula con el vh
+                # SIN recortar (t_red = d_t / vh), y ademas ya resta
+                # 0,18*vy_in, asi que comparar contra el recorte nuevo
+                # hacia fallar siempre que el golpe viniera cayendo fuerte
+                # con poca elevacion, que es exactamente la volea dura.
+                # Medido: los 9 FONDO que quedaban (0,27% de 3384) eran
+                # H-VOLEY a 4,4-5,8 m de la red con alcance natural de
+                # 31-36 m y un tope que no podia recortarlos
+                # (smash-tennis-py/diag_fondo.py).  Con el vh ya
+                # recortado el guard es autoconsistente: la altura de paso
+                # que exige es la que la trayectoria recortada realmente
+                # tiene, y sigue sin dejar pasar nada que choque contra la
+                # cinta.  Espejo de match.gd.
+                if nuevo_sp > 1.0:
+                    d_t_n = max(0.35, min(d_red, 20.0))
+                    x_red_n = b.x + ux * d_t_n * (1.0 if uz >= 0 else -1.0)
+                    vh_n = max(4.0, nuevo_sp * math.cos(la))
+                    t_n = d_t_n / vh_n
+                    vy_nec_n = vy_necesaria_red(
+                        court.net_top_at(x_red_n) + 0.38, b.y, t_n, g1,
+                        g2, con_obj)
+                    lanz_n = nuevo_sp * math.sin(la) + vy_in * 0.18
                     sp = nuevo_sp
+                    if vy_nec_n > 0.0 and lanz_n < vy_nec_n:
+                        # EL RECORTE NO PASABA LA RED: en vez de desecharlo
+                        # (y dejar el tiro rapido, que se iba 36 m de fondo:
+                        # 2 de 3321 con diag_fondo.py), se sube la
+                        # elevacion con la velocidad ya recortada, igual que
+                        # el bloque de arriba.  La siguiente vuelta del
+                        # bucle recalcula el alcance con ese la mas alto y
+                        # vuelve a recortar si hace falta.  Espejo de
+                        # match.gd.
+                        la = max(la, math.asin(min(0.77, vy_nec_n / sp)))
 
         # Impacto preciso con la raqueta: alinear la pelota con el punto de contacto
-        r_impacto = jugador.pos_raqueta(b.x, b.z)
-        b.x = r_impacto[0] * 0.65 + b.x * 0.35
-        b.z = r_impacto[2] * 0.65 + b.z * 0.35
+        # (si con_obj ya se arrastro arriba, antes de medir d_red)
+        if not impacto_hecho:
+            r_impacto = jugador.pos_raqueta(b.x, b.z)
+            b.x = r_impacto[0] * 0.65 + b.x * 0.35
+            b.z = r_impacto[2] * 0.65 + b.z * 0.35
 
         b.vx = ux * sp * math.cos(la)
         b.vz = uz * sp * math.cos(la)
@@ -539,6 +680,9 @@ class Partido:
 
     def _al_rebotar(self):
         b = self.ball.ball
+        if self.estado == Estado.TOSS:
+            self.falta_saque()
+            return
         if self.estado == Estado.SAQUE:
             if b.bounces == 1:
                 srv = self.jugadores[self.serve_index]
@@ -667,6 +811,9 @@ class Partido:
         a, b = self.equipos[0].puntos_set, self.equipos[1].puntos_set
         if self.tiebreak:
             if (a >= 7 and a - b >= 2) or (b >= 7 and b - a >= 2):
+                self.juegos_jugados += 1
+                if self.juegos_jugados % 2 == 0:
+                    self._cambiar_lados()
                 self._gana_set(0 if a > b else 1)
             elif (a + b) % 2 == 1:
                 self._alternar_saque()
@@ -676,6 +823,9 @@ class Partido:
             self.equipos[0].puntos_set = 0
             self.equipos[1].puntos_set = 0
             self._alternar_saque()
+            self.juegos_jugados += 1
+            if self.juegos_jugados % 2 == 0:
+                self._cambiar_lados()
             ja, jb = self.equipos[0].juegos, self.equipos[1].juegos
             if (ja >= 6 and ja - jb >= 2) or (jb >= 6 and jb - ja >= 2):
                 self._gana_set(0 if ja > jb else 1)
@@ -685,6 +835,16 @@ class Partido:
             self.faults = 0
             self.preparar_saque()
             self.estado = Estado.ESPERA_SAQUE
+
+    def _cambiar_lados(self):
+        """Cambio de lado de los jugadores cada 2 juegos completados."""
+        self.turnos_cambio += 1
+        for p in self.jugadores:
+            p.lado = -p.lado
+            p.vx = 0.0
+            p.vz = 0.0
+            p.z = 3.6 * float(p.lado)
+            p._obj_t = -99.0
 
     def _gana_set(self, eq: int):
         """El set es para el equipo eq: suma, limpia los juegos y, si era el

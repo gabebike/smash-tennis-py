@@ -48,6 +48,51 @@ ALT_MIN_CONTACTO = 0.55
 VEL_BASE = 6.2            # m/s
 ACEL = 34.0
 FRENO = 26.0
+
+# TIEMPO DE REACCION DE LA IA, en segundos.
+#
+# No se pudo medir en el ROM (la posicion del jugador no esta en la ventana
+# de WRAM que traza: HALLAZGOS 35 / FASE 2.3), asi que se CALIBRA contra lo
+# si medible: el ritmo de puntos del ROM.  romtools/ritmo_puntos.py sobre
+# traza2 (100.000 f = 1667 s) da 2,88 puntos/min y 9,2 golpes/punto, y
+# traza3 da 12,2% de botes sin devolucion (80/656), con el receptor a
+# mediana 8,37 m del bote y puede_alcanzar=False en 21/21.
+#
+# Sin reaccion la IA leia el tiro en el mismo frame: medido con
+# diag_nodev.py, solo fallaba el 0,6% de los botes (21/3336) y los puntos
+# no se decidian (0 puntos en 60 s: fallaba la puerta 8 de test.py).  El
+# valor se ajusta hasta igualar el 12,2% del ROM SIN romper el resto de
+# puertas (mediana de rally >= 6 golpes en la sonda, 0% LATERAL/FONDO en
+# landings_nosotros.py).  Barrido con diag_reaccion.py (8 semillas x 20000 f):
+#   0,48 s -> 8,0%    0,50 -> 8,3%    0,52 -> 20,8%    0,55 -> 13,2%
+#   0,57 s -> 13,9%   0,65 -> 19,6%   0,80 -> 26,2%
+# 0,55 es el mas cercano al 12,2% del ROM (la tasa es ruidosa: 0,52 y 0,53
+# dan el mismo numero de frames de reaccion y 20,8%, porque el tiempo se
+# cuantiza a frames de 1/60 s).
+REACCION_IA_S = 0.55
+
+# PUNTERIA CALIBRADA CONTRA LOS 577 ATERRIZAJES VIVOS DEL ROM
+# (romtools/depth_rom.py y romtools/landings_rom.py, HALLAZGOS 35.3):
+#
+#   profundidad  |z| p50 7,06 m  (p25 5,57 / p75 8,05 / p90 9,41 / max 12,38)
+#   lateral      |u|  p50 0,45   (p90 0,60 / p99 0,675 / max 0,82), 0% fuera
+#
+# Antes el objetivo de profundidad era la LINEA DE FONDO y el tope de
+# golpear() clavaba el bote en v = 0,94 (11,185 m): medido con
+# landings_nosotros.py salian 14% por el costado y el resto se quedaba
+# pegado a la linea (p90 |u| = 1,11 contra el 0,60 del ROM).  Ahora se
+# apunta PROF_ROM metros pasada la red y PROF_MAX_ROM sigue siendo
+# BASELINE_HALF - 0,7, o sea que NUNCA se apunta a la linea: el tope de
+# golpear() es mas corto que antes en todos los casos (0 FONDO, y ademas
+# arregla el caso de pelota ya cruzada, que antes se media mal).
+PROF_ROM = 7.0           # m pasada la red (ROM: mediana 7,06)
+PROF_SIGMA_ROM = 1.7     # m de dispersion (casa p25/p75/p90 del ROM)
+PROF_MIN_ROM = 3.5       # ni tan corto que sea un regalo
+PROF_MAX_ROM = 11.185    # BASELINE_HALF - 0,7: tope duro, NUNCA a la linea
+FRAC_MIN_ROM = 0.35      # objetivo lateral como fraccion del medio ancho
+FRAC_MAX_ROM = 0.55      # (ROM: |u| mediano 0,45, apuntado cruzado)
+SIGMA_LAT_ROM = 0.005    # dispersion angular base, rad
+SIGMA_LAT_ROM_D = 0.0009 # ...mas 0,0009 rad por metro de distancia al objetivo
 # ALCANCE MEDIDO EN EL ROM, NO SUPUESTO (romtools/hitbox.py)
 #
 # Se midieron los 2400 frames de la pista noche (m7probe/t) y los 1800 de
@@ -103,6 +148,15 @@ class Player:
         self.dir_actual = 0.0
         self.dibujar_dpad = 0.0
         self.puntos = 0
+        # profundidad objetivo (m pasada la red) del ULTIMO _apuntar():
+        # golpear() la usa como tope de alcance para que el angulo y el
+        # largo del vuelo apunten al mismo sitio.  None = no apuntado (saque
+        # o golpe manual), y ahi golpear() usa el tope de siempre.
+        self._prof_obj: float | None = None
+        # distancia REAL en horizontal hasta ese objetivo (el alcance que
+        # mide golpear() es el vuelo DIAGONAL, no la pura profundidad):
+        # ver apuntar_a().  None = sin objetivo elegido.
+        self._alcance_obj: float | None = None
 
     # ------------------------------------------------------------------
     @property
@@ -230,7 +284,8 @@ class Player:
         h_min = 0.20 if self.dive_t > 0 else (ALT_MIN_CONTACTO * 0.70 if abs(bz) < 3.2 else ALT_MIN_CONTACTO)
         return by >= h_min and by <= h_max
 
-    def intentar_golpe(self, partido, boton: str, dir_apuntado: float = -999.0, potencia_extra: float = 1.0) -> bool:
+    def intentar_golpe(self, partido, boton: str, dir_apuntado: float = -999.0,
+                        potencia_extra: float = 1.0, obj=None) -> bool:
         if self.caido > 0 or self.swing_t > 0:
             return False
         if partido.estado.name == 'SAQUE':
@@ -268,7 +323,37 @@ class Player:
         alcance = self.alcance_efectivo()
         rel = d / max(alcance, 0.01)
         self.ultimo_fue_alcance = (rel > 0.65 or self.dive_t > 0.0)
-        dir_final = dir_entrada
+        # PUNTERIA DE LA PERSONA: si el mando paso un OBJETO (x, z) del
+        # campo contrario, el angulo se calcula AQUI, en el instante del
+        # golpe, con la pelota donde SALDRA de verdad (apuntar_a fija ademas
+        # _prof_obj/_alcance_obj = profundidad y distancia elegidas, que
+        # son el tope de golpear()).  Sin objeto manda la direccion de
+        # siempre: dir_apuntado o la que llevaba el jugador, y ahi no hay
+        # objetivo que aplicar.
+        if obj is not None:
+            # LA PELOTA SE MUEVE AL PUNTO DE IMPACTO ANTES DE SALIR:
+            # golpear() la arrastra un 65% hacia la raqueta (match.py
+            # linea ~545), y con el jugador detras de la pelota el
+            # lanzamiento sale hasta 0,85 m mas PROFUNDO de donde se
+            # apunto: medido con diag_mira_red.py, la devolucion aterrizaba
+            # corta y una (semilla 1001) se iba contra la red.  Se replica
+            # aqui el mismo arrastre para apuntar donde la pelota saldra
+            # (y golpear() la arrastra ANTES de mirar d_red cuando hay
+            # objetivo).  Espejo de player.gd.
+            r_imp = self.pos_raqueta(b.x, b.z)
+            bx2 = r_imp[0] * 0.65 + b.x * 0.35
+            bz2 = r_imp[2] * 0.65 + b.z * 0.35
+            dir_final = self.apuntar_a(bx2, bz2, obj[0], obj[1])
+        else:
+            dir_final = dir_entrada
+            if self.humano:
+                # sin objetivo elegido no hay tope propio: sin esto
+                # quedaria el del golpe anterior y el tiro se recortaria
+                # contra un punto que ya no es el pedido.  Solo para la
+                # persona: la IA acaba de fijar _prof_obj en _apuntar()
+                # y aqui se le borraria el tope.
+                self._prof_obj = None
+                self._alcance_obj = None
         self.dir_actual = dir_final
         idx = partido.golpear(self, boton, dir_final,
                               potencia_extra=(0.94 + 0.06 * (1.0 - min(1.0, rel))) * potencia_extra * sweet_factor)
@@ -479,71 +564,134 @@ class Player:
     def _apuntar(self, partido, b) -> float:
         """Direccion del golpe, en angulo de MARCO DE MUNDO (ver golpear()).
 
-        Apunta al hueco del lado contrario, con algo de dispersion: una IA
-        que nunca falla produce rallies de 25 golpes de media y un arbitro
-        que no llama nunca, que no es tennis. El error crece cuando el
-        objetivo esta lejos, que es cuando un humano fallaria.
-
-        Los rangos salen de una medida: en el original el 89% de la velocidad
-        de la pelota es en profundidad y solo el 11% lateral
-        (romtools/pelota8.py), o sea que los golpes salen casi rectos por el
-        centro de la pista, con un angulo mediano de unos 7 grados respecto al
-        eje. Antes el objetivo lateral iba hasta el 72% del ancho y el de
-        profundidad se quedaba en 4.2 m, lo que daba un angulo mediano de 15
-        grados y un 22% de velocidad lateral.
+        Apunta al hueco del lado contrario, con dispersion MEDIDA contra el
+        ROM: los 577 aterrizajes vivos dan |u| mediano 0,45 (p99 0,675,
+        max 0,82) y profundidad mediana 7,06 m pasada la red, y ningun
+        bote sale por lateral (romtools/landings_rom.py + depth_rom.py,
+        HALLAZGOS 35).  Una IA que nunca falla produce rallies de 25 golpes
+        de media y un arbitro que no llama nunca, que no es tennis; por eso
+        hay dispersion, pero del TAMANO medido, no del que parezca razonable.
         """
         hw = court.half_width(partido.dobles)
         # alternar lado para no quedarse siempre en la misma diagonal
         signo = -1 if (self.idx % 2 == 0) else 1
         if self.rng.random() < 0.35:
             signo = -signo
-        # dentro del campo, sin pegarse a la linea. El centro de apuntado va
-        # de 0,12 a 1,23 m del eje (3-30% del medio ancho): la medida del
-        # original son golpes casi rectos (11% lateral, ~7 grados). Con el
-        # 55% de antes (2,26 m) mas la dispersion real (sigma 1,6 m a 17 m
-        # de vuelo) la pelota caia 0,4-0,7 m fuera del costado en 121 de 268
-        # puntos (45%: GORO 80 + WALL 41). Con el largo nominal del vuelo
-        # (ver abajo) el bote cae donde se apunta: un metro de centro de
-        # apuntado es un metro en el rebote.
-        objetivo_x = signo * hw * self.rng.uniform(0.03, 0.30)
-        objetivo_z = -(self.rng.uniform(5.5, 10.5) * self.lado)
 
-        # EL ANGULO SE CALCULA CONTRA EL LARGO NOMINAL DEL VUELO, que es el
-        # tope de profundidad de golpear() (BASELINE_HALF + d_red - 0,7):
-        # la pelota se frena para botar cerca de la linea rival, asi que
-        # ese es el vuelo que hay que asumir. Antes eran 13 m fijos y el
-        # vuelo real es de 16-24 m: el lateral se sobrepasaba un 23-85% y
-        # el bote caia fuera por el costado aunque el objetivo estuviera
-        # dentro (medido con tools/sonda_golpes.gd: los outs salian con
-        # 10-23 grados y t_vuelo == t_pred, o sea fallaba la PUNTERIA, no
-        # la fisica). La direccion solo controla el LATERAL: el largo lo
-        # decide la fisica del golpe, que _apuntar no conoce. Con
+        # PROFUNDIDAD OBJETIVO, metros pasada la red, con la dispersion del
+        # ROM (PROF_*).  Es el dato que golpear() usa como tope de alcance,
+        # y aqui el largo nominal contra el que se calcula el angulo
+        # lateral: los dos tienen que mirar al mismo sitio, o el angulo se
+        # calcula contra un vuelo que no va a ocurrir y la pelota se va de
+        # costado.  El tope viejo (BASELINE_HALF + d_red - 0,7) hacia
+        # aterrizar SIEMPRE a 0,7 m de la linea, v = 0,94, y por eso el
+        # 10-14% salia por el costado y el resto se quedaba clavado ahi.
+        prof = self.rng.gauss(PROF_ROM, PROF_SIGMA_ROM)
+        if prof < PROF_MIN_ROM:
+            prof = PROF_MIN_ROM
+        elif prof > PROF_MAX_ROM:
+            prof = PROF_MAX_ROM
+        self._prof_obj = prof
+
+        # objetivo lateral: el ROM reparte el |u| entre 0,35 y 0,55 del
+        # medio ancho (mediana 0,45), o sea golpes cruzados a media pista.
+        # Antes era 0,03-0,30 (casi rectos por el centro) y la dispersion
+        # de abajo empujaba el resto hasta fuera de linea.
+        frac = self.rng.uniform(FRAC_MIN_ROM, FRAC_MAX_ROM)
+        objetivo_x = signo * hw * frac
+        objetivo_z = -(prof * self.lado)
+        ang = self.apuntar_a(b.x, b.z, objetivo_x, objetivo_z)
+        # LA IA USA EL TOPE DE SIEMPRE (d_red + prof): _alcance_obj, la
+        # distancia DIAGONAL al objetivo, solo la fija el mando humano
+        # (intentar_golpe con obj).  Sin este reset la IA recortaria
+        # contra la diagonal y se correria la calibracion de los
+        # aterrizajes del ROM (landings_nosotros.py, HALLAZGOS 35).
+        # Espejo de player.gd::_apuntar.
+        self._alcance_obj = None
+        return ang
+
+    # ------------------------------------------------------------------
+    def apuntar_a(self, bx: float, bz: float, objetivo_x: float,
+                  objetivo_z: float) -> float:
+        """Direccion para un objetivo ELEGIDO, en angulo de MARCO DE MUNDO.
+
+        bx/bz es por donde la pelota SALDRA de verdad (en intentar_golpe
+        se le pasa la posicion ya arrastrada al punto de impacto, igual
+        que hace golpear()).  Es el mismo calculo que _apuntar() hace con
+        un objetivo elegido al azar: aqui el objetivo se lo pasa quien
+        manda (la persona, ver Main.gd::_controlar), se calcula en el
+        instante del golpe, y fija _prof_obj/_alcance_obj, que son la
+        profundidad y la distancia que golpear() usa como tope de
+        alcance.  Asi el mando elige a la vez HACIA DONDE (objetivo_x) y
+        QUE DE LEJOS (objetivo_z = prof metros pasada la red).  Espejo
+        exacto de player.gd::apuntar_a; el orden de llamadas al RNG
+        termina en el gauss de sigma, igual que en _apuntar.
+        """
+        prof = abs(objetivo_z)
+        if prof < PROF_MIN_ROM:
+            prof = PROF_MIN_ROM
+        elif prof > PROF_MAX_ROM:
+            prof = PROF_MAX_ROM
+        self._prof_obj = prof
+
+        # EL ANGULO SE CALCULA CONTRA EL LARGO NOMINAL DEL VUELO, que es
+        # d_red + prof, EXACTAMENTE el tope de golpear(): la pelota se
+        # frena para botar prof metros pasada la red, asi que ese es el
+        # vuelo que hay que asumir. Antes eran 13 m fijos y el vuelo real
+        # era de 16-24 m: el lateral se sobrepasaba un 23-85% (medido con
+        # tools/sonda_golpes.gd: los outs salian con 10-23 grados y
+        # t_vuelo == t_pred, o sea fallaba la PUNTERIA, no la fisica). Con
         # atan2(dx, dz) el mismo objetivo lateral daba un angulo 2-3 veces
         # mayor cuando el objetivo estaba cerca (dz=5,5) que cuando estaba
         # lejos (dz=16).
-        dx = objetivo_x - self.x
-        dz = objetivo_z - self.z
-        r_nom = max(8.0, court.BASELINE_HALF + abs(b.z) - 0.7)
+        # EL PUNTO DE PARTIDA ES LA PELOTA, NO EL JUGADOR: la pelota sale
+        # de b.x/b.z (hasta 1,5 m de alcance de distancia del jugador, y
+        # 2,55 m buceando), y el angulo se construye con ese origen.  Con
+        # self.x el bote se desplazaba exactamente esa δ (medido con
+        # diag_punteria.py: el error lateral era la distancia pelota-
+        # jugador, no la dispersion del tiro), y salian botes con |u| 0,2
+        # por debajo o por encima del objetivo.  Espejo de player.gd.
+        dx = objetivo_x - bx
+        dz = objetivo_z - bz
+        # ALCANCE REAL HASTA EL OBJETIVO.  golpear() mide el vuelo en
+        # horizontal (la distancia DIAGONAL recorrida): con el tope
+        # d_red + prof, que es solo la profundidad, un objetivo al costado
+        # aterriza CORTO porque al recortar la velocidad se recorta tambien
+        # el lateral.  Medido con diag_mira.py: err.z -0,61 m en la esquina
+        # derecha y -1,00 en la izquierda, y el bote se quedaba 0,6-1,0 m
+        # por delante del punto pedido.  Con la distancia exacta el tope
+        # deja el bote en el objetivo.  Espejo de player.gd::apuntar_a.
+        self._alcance_obj = math.hypot(dx, dz)
+        r_nom = max(8.0, abs(bz) + prof)
         ang = math.atan2(dx, -r_nom * self.lado)
 
-        # TOPE DE ANGULO LATERAL. La medida del original (89% de la
-        # velocidad en profundidad, 11% lateral = 6,3 grados) describe
-        # golpes casi rectos; sin tope, un jugador escorado a un lado
-        # apuntaba a la esquina contraria con 17-25 grados y 29-42% de
-        # velocidad lateral. Medido con diag_ia.py: los GORO/WALL (pelota
-        # fuera por el costado) eran 63 de 275 puntos (23%). Con el tope en
-        # 12 grados el lanzamiento no puede irse de pista por el costado
-        # salvo por la dispersion.
+        # TOPE DE ANGULO LATERAL.  Es un RESPALDO, no un limitador: con el
+        # objetivo ya dentro de FRAC_MIN_ROM..FRAC_MAX_ROM y la dispersion
+        # de abajo, el angulo sistematico que hace falta esta siempre por
+        # debajo de 0,45 rad (jugador en -4,115 apuntando a +2,26 m sobre
+        # 15 m de vuelo).  El tope viejo era 0,21 rad (12 grados) y SE
+        # COMIA el objetivo: un jugador escorado no llegaba a su punta y el
+        # bote caia pegado al eje, de ahi el 40% de los botes con |u| <
+        # 0,30 contra el 27% del ROM (landings_nosotros.py, HALLAZGOS 35.3).
         eje = 0.0 if dz > 0 else math.pi
         desv = (ang - eje + math.pi) % (2 * math.pi) - math.pi
-        tope = 0.21
+        tope = 0.55
         ang = eje + max(-tope, min(tope, desv))
 
-        # dispersion, mayor cuanto mas lejos esta el objetivo y modulada por control
+        # DISPERSION ANGULAR, calibrada contra los aterrizajes del ROM.
+        # Con (0,018 + 0,0045*d) la sigma a 19 m era 0,104 rad, o sea
+        # 2,0 m de sigma lateral: |u| p99 = 1,91 y 297 de 2129 botes
+        # cruzaban la linea aunque el objetivo estuviera dentro
+        # (smash-tennis-py/landings_nosotros.py, HALLAZGOS 35.3).  Con
+        # (SIGMA_LAT_ROM + SIGMA_LAT_ROM_D*d) la sigma es 0,022 rad a
+        # 19 m = 0,42 m de lateral = |u| p99 0,69, contra el 0,675 del
+        # ROM.  Sigue creciendo con la distancia y sigue modulada por el
+        # control: el error pesa cuando el objetivo esta lejos.
         d = math.hypot(dx, dz)
         ctrl_val = float(getattr(self.ch, 'control', 0.85)) if hasattr(self.ch, 'control') else 0.85
         ctrl_factor = min(1.40, max(0.65, 1.40 - 0.50 * ((ctrl_val - 0.70) / 0.26)))
-        ang += self.rng.gauss(0.0, (0.018 + 0.0045 * d) * ctrl_factor)
+        sigma = (SIGMA_LAT_ROM + SIGMA_LAT_ROM_D * d) * ctrl_factor
+        ang += self.rng.gauss(0.0, sigma)
         return ang
 
     def ai_posicionar(self, dt: float, partido, b):
@@ -553,7 +701,28 @@ class Player:
         edad = partido.t - getattr(self, '_obj_t', -99.0)
         flanco = viene_a_mi != getattr(self, '_obj_cruza', False)
 
-        if viejo is None or not viene_a_mi or edad > 0.18 or flanco:
+        # REACCION DE LA IA: leer el tiro cuesta tiempo.  Mientras dure la
+        # reaccion el jugador NO cambia de objetivo: se queda recuperando
+        # donde estaba, y solo cuando termina calcula la intercepcion con el
+        # tiempo que le queda.  Medido en el ROM (romtools/ritmo_puntos.py,
+        # traza3): el 12,2% de los botes no se devuelve (80/656) y en esos
+        # botes el receptor esta a mediana 8,37 m, con puede_alcanzar=False
+        # en 21/21; aqui solo fallaba el 0,6% (21/3336) porque la IA leia el
+        # tiro en el mismo frame y siempre llegaba.  Es lo que separa un
+        # punto del ROM (2,88/min, 9,2 golpes) de un rally infinito.
+        #
+        # OJO con reiniciar el reloj: mientras la pelota viene, flanco sigue
+        # siendo True (no se actualiza _obj_cruza sin recalcular), asi que el
+        # reinicio tiene que ir por su propio interruptor (_react_t < -50).
+        if not viene_a_mi:
+            self._react_t = -99.0
+        elif flanco and getattr(self, '_react_t', -99.0) < -50.0:
+            self._react_t = partido.t
+        react = viene_a_mi and \
+            (partido.t - getattr(self, '_react_t', -99.0)) < REACCION_IA_S
+
+        if not react and (viejo is None or not viene_a_mi
+                          or edad > 0.18 or flanco):
             if viene_a_mi:
                 obj = intercepcion(b, self.lado, self.x, self.z,
                                    VEL_BASE * self.vel * 0.95, 2.5,
