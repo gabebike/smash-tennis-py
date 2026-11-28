@@ -1,5 +1,221 @@
 
+from __future__ import annotations
+
+import json
+import math
+import os
+
+import pygame
+
+from ..sim import court, characters
+
+# Tabla literal de la skater de Resort extraida del ROM ($81:D26F..$81:D56B):
+# poses 0..17 en assets/sprites/gimmick_skater.png (18 celdas 64x40, ancla 8,34).
+SKATER_SEQ_SKATE = [0, 1, 2, 1]
+SKATER_SEQ_WOBBLE = [3, 4, 5, 4]
+SKATER_SEQ_FALL = [9, 10, 11, 12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 17, 17]
+SKATER_SEQ_DASH = [6, 7, 8, 7]
+SKATER_CELL_W = 64
+SKATER_CELL_H = 40
+SKATER_ANCHOR_X = 8
+SKATER_ANCHOR_Y = 34
+SKATER_GROUND_Y = 15
+
+# Tablas literales ROM de olas, animaciones y gimmicks ($82:EC21 / $99:9396 / $81:xxxx)
+BEACH_WAVE_STEPS = [
+    0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9,
+    10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18, 18, 19, 19,
+    20, 20, 21, 21, 22, 22, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24, 23, 24,
+    25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 0, 0, 0, 0, 1, 1, 2,
+    2, 3, 3, 4, 4, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1,
+]
+BEACH_WAVE_PALS = [
+    [[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,0],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,0],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,0],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[198,189,140],[148,140,107],[99,99,66],[49,49,33],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[198,189,140],[148,140,107],[99,99,66],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[198,189,140],[148,140,107],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[198,189,140],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[247,239,173],[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+    [[255,255,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255],[0,0,255]],
+]
+CAT_HOP_Y = [82, 84, 86, 88, 90, 92, 94, 96, 98, 100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120, 122, 124, 128, 128, 128, 128, 128, 128]
+CAT_HOP_POSE = [0, 0, 1, 1, 2, 2, 3, 3, 5, 4, 6, 4, 5, 4, 4, 3, 3, 2, 2, 1, 1, 0, 7, 7, 7, 7, 7, 7]
+COCO_X = [48,48,48,48,48,48,48,48, 48,48,48,48,48,48,48,49, 50,51,52,53,54,55,56,57, 58,59,60,61,62,63,64,65, 66,67,68,69,70,71,72,73, 73,74,74,75,75,76,76,77, 77,78,78,79,79,80,80,81, 81,82,82,83,83,84,84,85]
+COCO_Y = [316,318,320,322,324,326,328,330, 332,334,336,338,340,340,340,338, 336,334,333,332,332,332,333,333, 334,335,336,338,340,342,344,347, 350,353,356,360,364,368,372,371, 370,369,369,368,368,369,369,370, 370,371,371,372,372,372,372,372, 372,372,372,372,372,372,372,372]
+COCO_POSE = [7,7,7,7,7,7,7,7, 7,7,7,7,8,8,8,6, 6,7,7,6,6,7,7,6, 6,7,7,6,6,7,7,6, 6,7,7,6,6,7,7,6, 6,7,7,6,6,7,7,6, 6,7,7,6,6,7,7,6, 6,7,7,6,6,7,7,6]
+CLIMBER_SEQ_CLIMB = [0, 0, 0, 1, 0, 0, 0, 2]
+CLIMBER_SEQ_FLAG = [3, 4, 5, 5, 6, 6]
+CLIMBER_SEQ_WAIT = [7, 8]
+
 _JUEZ_CACHE = {}
+_PISTA_CACHE = {}
+_BG2_CACHE = {}
+_AGUA_IDX_SURF = None
+_AGUA_PAL_CUR = -1
+_LODO_SCRATCH = None
+_OLA_FRAMES = {}
+_ola_tick = 0
+_GIMMICK_CACHE = {}
+_gimmick_tick = 0
+_skater_state = 0
+_skater_timer = 60
+_skater_looped = False
+_skater_x = -24.0
+_skater_pose = 0
+_crow_state = 0
+_crow_side = 0
+_crow_x = 36.0
+_crow_y = 284.0
+_crow_vx = 0.0
+_crow_vy = 0.0
+_crow_anim = 0
+_crow_anim_t = 5
+_cat_state = 0
+_cat_x = 132.0
+_cat_y = 80.0
+_cat_vx = 0.0
+_cat_timer = 0
+_coco_state = 2
+_coco_t = 600
+_coco_seq = 0
+_crab_x = 512.0
+_crab_y = 136.0
+_crab_dir = -1
+_topbirds_state = 0
+_topbirds_x = 144.0
+_topbirds_y = 64.0
+_topbirds_timer = 0
+_hedge_state = 0
+_hedge_x = 240.0
+_hedge_y = 432.0
+_hedge_timer = 0
+_climber_state = 2
+_climber_x = 256.0
+_climber_y_fp = 528 * 256
+_climber_t = 0
+_climber_vy_fp = 0
+_climber_spd = 0
+_climber_flag_x = 256.0
+_climber_flag_y = 396.0
+_EFECTOS_CACHE = {}
+_efectos_activos = []
+_ultimos_golpes_totales = 0
+
+def _cargar_sprite_efecto(nombre: str):
+    if nombre not in _EFECTOS_CACHE:
+        ruta = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'sprites', nombre)
+        if os.path.exists(ruta):
+            try:
+                _EFECTOS_CACHE[nombre] = pygame.image.load(ruta).convert_alpha()
+            except Exception:
+                _EFECTOS_CACHE[nombre] = None
+        else:
+            _EFECTOS_CACHE[nombre] = None
+    return _EFECTOS_CACHE[nombre]
+
+def actualizar_efectos(partido):
+    global _ultimos_golpes_totales, _efectos_activos
+    if not partido:
+        return
+    gt = getattr(partido, 'golpes_totales', 0)
+    if gt > _ultimos_golpes_totales:
+        _ultimos_golpes_totales = gt
+        ball = getattr(partido, 'ball', None)
+        if ball is not None:
+            es_sweet = False
+            ug = getattr(partido, 'ultimo_golpe', None)
+            if ug:
+                sp = float(ug.get('speed', 25.0) if isinstance(ug, dict) else getattr(ug, 'speed', 25.0))
+                if sp >= 28.0:
+                    es_sweet = True
+            _efectos_activos.append({
+                'tipo': 'chispa' if es_sweet else 'impacto',
+                'x': ball.x, 'y': ball.y, 'z': ball.z,
+                'f': 0, 'max_f': 4
+            })
+    jugs = getattr(partido, 'jugadores', [])
+    for j in jugs:
+        dive_t = getattr(j, 'dive_t', 0.0)
+        if dive_t > 0.0 and dive_t >= (0.55 - 0.05):
+            _efectos_activos.append({
+                'tipo': 'sudor',
+                'x': j.x, 'y': 1.4, 'z': j.z,
+                'f': 0, 'max_f': 12
+            })
+    i = 0
+    while i < len(_efectos_activos):
+        _efectos_activos[i]['f'] += 1
+        if _efectos_activos[i]['f'] >= _efectos_activos[i]['max_f']:
+            _efectos_activos.pop(i)
+        else:
+            i += 1
+
+def dibujar_efectos(screen: pygame.Surface, cam):
+    global _efectos_activos
+    for ef in _efectos_activos:
+        nom = None
+        if ef['tipo'] == 'chispa':
+            nom = 'efecto_chispa.png'
+        elif ef['tipo'] == 'impacto':
+            nom = 'efecto_impacto.png'
+        elif ef['tipo'] == 'sudor':
+            nom = 'efecto_sudor_brote.png' if ef['f'] < 6 else 'efecto_sudor_salpica.png'
+        if not nom:
+            continue
+        tex = _cargar_sprite_efecto(nom)
+        if tex is not None:
+            pr = cam.proyectar(ef['x'], ef['z'])
+            px_m = cam.px_m_vertical(ef['z']) if callable(getattr(cam, 'px_m_vertical', None)) else 25.0
+            oy = int(pr[1] - ef['y'] * px_m) - 4
+            ox = int(pr[0]) - 4
+            screen.blit(tex, (ox, oy))
+
+
+def dibujar_efecto_terreno(screen: pygame.Surface, cam, nombre: str, frame_idx: int,
+                           sx: float, sy: float, oy_px: float = 0.0):
+    tex = _cargar_sprite_efecto(nombre)
+    if tex is None:
+        return
+    tile = tex.subsurface(pygame.Rect(int(frame_idx) * 8, 0, 8, 8))
+    scale = max(1.0, float(cam.w) / 256.0)
+    w_dst = max(4, int(round(8.0 * scale)))
+    h_dst = max(4, int(round(8.0 * scale)))
+    if w_dst != 8 or h_dst != 8:
+        tile = pygame.transform.scale(tile, (w_dst, h_dst))
+    ox = int(round(sx)) - w_dst // 2
+    oy = int(round(sy + oy_px * scale)) - h_dst // 2
+    screen.blit(tile, (ox, oy))
 
 def _cargar_sprite_juez(nombre: str):
     if nombre not in _JUEZ_CACHE:
@@ -12,6 +228,465 @@ def _cargar_sprite_juez(nombre: str):
         else:
             _JUEZ_CACHE[nombre] = None
     return _JUEZ_CACHE[nombre]
+
+def _cargar_fondo_bg2(nombre: str, alpha: bool = True):
+    if nombre not in _BG2_CACHE:
+        ruta = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'fondos', nombre)
+        if os.path.exists(ruta):
+            try:
+                img = pygame.image.load(ruta)
+                _BG2_CACHE[nombre] = img.convert_alpha() if alpha else img.convert()
+            except Exception:
+                _BG2_CACHE[nombre] = None
+        else:
+            _BG2_CACHE[nombre] = None
+    return _BG2_CACHE[nombre]
+
+
+def _blit_256(screen: pygame.Surface, surf: pygame.Surface, x256: float, y256: float):
+    sw, sh = screen.get_width(), screen.get_height()
+    if sw == 256 and sh == 224:
+        screen.blit(surf, (int(round(x256)), int(round(y256))))
+    else:
+        sx = sw / 256.0
+        sy = sh / 224.0
+        scaled = pygame.transform.scale(
+            surf, (max(1, int(round(surf.get_width() * sx))), max(1, int(round(surf.get_height() * sy))))
+        )
+        screen.blit(scaled, (int(round(x256 * sx)), int(round(y256 * sy))))
+
+
+def _wrap_blit_256(screen: pygame.Surface, tex: pygame.Surface, aa: int, ae: int, blend_flags: int = 0, fade: float = 1.0):
+    global _LODO_SCRATCH
+    if tex is None:
+        return
+    if _LODO_SCRATCH is None:
+        _LODO_SCRATCH = pygame.Surface((256, 224), pygame.SRCALPHA)
+    _LODO_SCRATCH.fill((0, 0, 0, 0))
+    ox = -(aa % 512)
+    oy = -((ae + 1) % 512)
+    for dx in (ox, ox + 512):
+        for dy in (oy, oy + 512):
+            if dx + 512 > 0 and dx < 256 and dy + 512 > 0 and dy < 224:
+                _LODO_SCRATCH.blit(tex, (dx, dy))
+    src = _LODO_SCRATCH
+    if fade < 0.999:
+        src = _LODO_SCRATCH.copy()
+        sc = max(0, min(255, int(round(fade * 255))))
+        src.fill((sc, sc, sc, 255), special_flags=pygame.BLEND_RGBA_MULT)
+    sw, sh = screen.get_width(), screen.get_height()
+    if sw != 256 or sh != 224:
+        src = pygame.transform.scale(src, (sw, sh))
+    if blend_flags:
+        screen.blit(src, (0, 0), special_flags=blend_flags)
+    else:
+        screen.blit(src, (0, 0))
+
+
+def _dibujar_oleaje(screen, cam):
+    global _ola_tick, _AGUA_IDX_SURF, _AGUA_PAL_CUR
+    _ola_tick += 1
+    step = (_gimmick_tick >> 2) % len(BEACH_WAVE_STEPS)
+    pal_id = BEACH_WAVE_STEPS[step]
+    if _AGUA_IDX_SURF is None:
+        p_idx = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'fondos', 'playa_agua_idx.png')
+        if os.path.exists(p_idx):
+            try:
+                raw_img = pygame.image.load(p_idx).convert_alpha()
+                surf8 = pygame.Surface((512, 144), depth=8)
+                for y in range(144):
+                    for x in range(512):
+                        r, _g, _b, a = raw_img.get_at((x, y))
+                        if a > 128 and r > 0:
+                            surf8.set_at((x, y), min(15, max(1, (r + 8) // 17)))
+                        else:
+                            surf8.set_at((x, y), 0)
+                surf8.set_colorkey(0)
+                surf8.set_alpha(128)
+                _AGUA_IDX_SURF = surf8
+            except Exception:
+                _AGUA_IDX_SURF = None
+    if _AGUA_IDX_SURF is not None:
+        if pal_id != _AGUA_PAL_CUR:
+            _AGUA_PAL_CUR = pal_id
+            _AGUA_IDX_SURF.set_palette([(0, 0, 0)] + [tuple(c) for c in BEACH_WAVE_PALS[pal_id]])
+        pan = cam.pan_px() if callable(getattr(cam, 'pan_px', None)) else getattr(cam, 'pan_px', (0, 0))
+        ps = float(getattr(cam, 'pan_scale', 1.0)) or 1.0
+        gx, gy = pan[0] / ps, pan[1] / ps
+        _blit_256(screen, _AGUA_IDX_SURF, -128.0 + gx, -129.0 + gy)
+
+
+def _cargar_sprite_gimmick(nombre: str):
+    if nombre not in _GIMMICK_CACHE:
+        ruta = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'sprites', nombre)
+        if os.path.exists(ruta):
+            try:
+                _GIMMICK_CACHE[nombre] = pygame.image.load(ruta).convert_alpha()
+            except Exception:
+                _GIMMICK_CACHE[nombre] = None
+        else:
+            _GIMMICK_CACHE[nombre] = None
+    return _GIMMICK_CACHE[nombre]
+
+
+def _skater_spawn():
+    global _skater_state, _skater_x, _skater_timer, _skater_looped, _skater_pose
+    _skater_state = 2
+    _skater_x = -24.0
+    _skater_timer = 96
+    _skater_looped = False
+    _skater_pose = SKATER_SEQ_SKATE[0]
+
+
+def _draw_gimmick_frame(screen: pygame.Surface, cam, tex: pygame.Surface, pose: int, cw: int, ch: int,
+                        wx: float, wy: float, ax: int, ay: int, gx: float, gy: float, flip_h: bool = False):
+    if tex is None:
+        return
+    frame = tex.subsurface(pygame.Rect(pose * cw, 0, cw, ch))
+    if flip_h:
+        frame = pygame.transform.flip(frame, True, False)
+        dx = (wx - 128.0 + gx) + ax - cw
+    else:
+        dx = (wx - 128.0 + gx) - ax
+    dy = (wy - 129.0 + gy) - ay
+    _blit_256(screen, frame, dx, dy)
+
+
+def _dibujar_gimmicks(screen, cam, backdrop: str, bola_pos, es_deuce: bool = False):
+    global _gimmick_tick, _skater_state, _skater_timer, _skater_looped, _skater_x, _skater_pose
+    global _crow_state, _crow_side, _crow_x, _crow_y, _crow_vx, _crow_vy, _crow_anim, _crow_anim_t
+    global _cat_state, _cat_x, _cat_y, _cat_vx, _cat_timer
+    global _coco_state, _coco_t, _coco_seq, _crab_x, _crab_y, _crab_dir
+    global _topbirds_state, _topbirds_x, _topbirds_y, _topbirds_timer
+    global _hedge_state, _hedge_x, _hedge_y, _hedge_timer
+    global _climber_state, _climber_x, _climber_y_fp, _climber_t, _climber_vy_fp, _climber_spd, _climber_flag_x, _climber_flag_y
+
+    _gimmick_tick += 1
+    pan = cam.pan_px() if callable(getattr(cam, 'pan_px', None)) else getattr(cam, 'pan_px', (0, 0))
+    ps = float(getattr(cam, 'pan_scale', 1.0)) or 1.0
+    gx, gy = pan[0] / ps, pan[1] / ps
+
+    active = False
+    ball_wx = ball_wy = ball_scr_wy = -999.0
+    ball_spd = 0
+    bx = by = bz = 0.0
+    if bola_pos is not None:
+        if hasattr(bola_pos, 'x'):
+            bx, by, bz = bola_pos.x, bola_pos.y, bola_pos.z
+            active = bool(getattr(bola_pos, 'in_play', True))
+            ball_spd = int(round((abs(getattr(bola_pos, 'vx', 0.0)) + abs(getattr(bola_pos, 'vz', 0.0))) * 16.0))
+        else:
+            bx, by, bz = bola_pos[0], bola_pos[1], bola_pos[2]
+            active = True
+        sx_p, sy_p, _ = cam.proyectar(bx, bz)
+        sx_py, sy_py, _ = cam.proyectar_y(bx, bz, by)
+        ball_wx = (sx_p - pan[0]) / ps + 128.0
+        ball_wy = (sy_p - pan[1]) / ps + 129.0
+        ball_scr_wy = (sy_py - pan[1]) / ps + 129.0
+
+    if backdrop == 'resort':
+        tex_skater = _cargar_sprite_gimmick('gimmick_skater.png')
+        if tex_skater is not None:
+            if _skater_state == 0:
+                if es_deuce:
+                    _skater_spawn()
+                else:
+                    _skater_timer -= 1
+                    if _skater_timer <= 0:
+                        _skater_spawn()
+            if _skater_state in (2, 4) and bola_pos is not None:
+                if bz < -12.0 and by < 2.5:
+                    b_proj = cam.proyectar(bx, bz)
+                    sk_scr_x = (_skater_x + gx + SKATER_ANCHOR_X) * ps
+                    if abs(b_proj[0] - sk_scr_x) < 24.0 * ps:
+                        _skater_state = 6
+                        _skater_timer = 0
+            if _skater_state == 2:
+                _skater_x += 1.0
+                _skater_timer -= 1
+                if _skater_timer <= 0:
+                    _skater_state = 4
+                    _skater_timer = 32 if _skater_looped else 48
+                    _skater_pose = SKATER_SEQ_WOBBLE[(_skater_timer >> 3) & 3]
+                else:
+                    _skater_pose = SKATER_SEQ_SKATE[(_skater_timer >> 3) & 3]
+            elif _skater_state == 4:
+                _skater_x += 1.0
+                _skater_timer -= 1
+                if _skater_timer <= 0:
+                    if not _skater_looped and (_gimmick_tick & 3) != 0 and _skater_x < 150.0:
+                        _skater_looped = True
+                        _skater_state = 2
+                        _skater_timer = 32
+                        _skater_pose = SKATER_SEQ_SKATE[(_skater_timer >> 3) & 3]
+                    else:
+                        _skater_state = 6
+                        _skater_timer = 0
+                        _skater_pose = SKATER_SEQ_FALL[0]
+                else:
+                    _skater_pose = SKATER_SEQ_WOBBLE[(_skater_timer >> 3) & 3]
+            elif _skater_state == 6:
+                _skater_pose = SKATER_SEQ_FALL[min(15, _skater_timer >> 3)]
+                _skater_timer += 1
+                if _skater_timer >= 128:
+                    _skater_state = 8
+                    _skater_timer = 0
+                    _skater_pose = SKATER_SEQ_DASH[0]
+            elif _skater_state == 8:
+                _skater_pose = SKATER_SEQ_DASH[(_skater_timer >> 1) & 3]
+                _skater_x -= 3.0
+                _skater_timer += 1
+                if _skater_x < -64.0:
+                    _skater_state = 0
+                    _skater_timer = 420
+            if _skater_state != 0:
+                frame_surf = tex_skater.subsurface(pygame.Rect(_skater_pose * SKATER_CELL_W, 0, SKATER_CELL_W, SKATER_CELL_H))
+                _blit_256(screen, frame_surf, (_skater_x + gx) - SKATER_ANCHOR_X, (SKATER_GROUND_Y + gy) - SKATER_ANCHOR_Y)
+
+    elif backdrop == 'templo':
+        if _crow_state == 0:
+            _crow_x = 36.0 if _crow_side == 0 else 464.0
+            _crow_y = 284.0
+            _crow_state = 2
+        elif _crow_state == 2:
+            thresh = 32.0 if _crow_side == 0 else 416.0
+            hit_crow = active and 272.0 <= ball_wy < 351.0 and thresh <= ball_wx < thresh + 64.0
+            if hit_crow or (_gimmick_tick & 0x3FFF) == 0x3000:
+                _crow_vx = 2.0 if (not hit_crow or ball_wx < 256.0) else -2.0
+                _crow_vy = (-2.0, -1.5, -1.0, -0.5)[(_gimmick_tick >> 2) & 3]
+                _crow_anim_t = 5
+                _crow_anim = 0
+                _crow_state = 4
+        elif _crow_state == 4:
+            _crow_x += _crow_vx
+            _crow_y += _crow_vy
+            _crow_anim_t -= 1
+            if _crow_anim_t <= 0:
+                _crow_anim_t = 5
+                _crow_anim = (_crow_anim + 1) % 3
+            if _crow_x < 0.0 or _crow_x >= 512.0:
+                _crow_side = 1 - _crow_side
+                _crow_state = 0
+        tex_crow = _cargar_sprite_gimmick('gimmick_shrine_crow.png')
+        if tex_crow is not None:
+            cp = 0 if _crow_state != 4 else (1, 2, 3)[_crow_anim]
+            cf = (_crow_side == 1) if _crow_state != 4 else (_crow_vx < 0.0)
+            _draw_gimmick_frame(screen, cam, tex_crow, cp, 32, 32, _crow_x, _crow_y, 0, 24, gx, gy, cf)
+
+        if _cat_state == 0:
+            if active and 80.0 <= ball_wy < 88.0 and 136.0 <= ball_wx < 376.0:
+                if ball_wx >= 352.0: _cat_x = 356.0
+                elif ball_wx >= 320.0: _cat_x = 324.0
+                elif ball_wx >= 288.0: _cat_x = 292.0
+                elif ball_wx >= 192.0: _cat_x = 196.0
+                elif ball_wx >= 160.0: _cat_x = 164.0
+                else: _cat_x = 132.0
+                _cat_y = 80.0
+                _cat_timer = 0
+                _cat_state = 2
+        elif _cat_state == 2:
+            _cat_timer += 1
+            if _cat_timer >= 32:
+                _cat_timer = 0
+                _cat_state = 4
+        elif _cat_state == 4:
+            if _cat_timer < len(CAT_HOP_Y):
+                _cat_y = float(CAT_HOP_Y[_cat_timer])
+            _cat_timer += 1
+            if _cat_timer >= 28:
+                _cat_vx = 2.0 if _cat_x < 256.0 else -2.0
+                _cat_timer = abs(256 - int(_cat_x)) >> 1
+                _cat_state = 6
+        elif _cat_state == 6:
+            _cat_timer -= 1
+            _cat_x += _cat_vx
+            if _cat_timer <= 0:
+                _cat_state = 8
+        elif _cat_state == 8:
+            if active and ball_wy < 160.0:
+                _cat_vx = 2.0 if ball_wx < 256.0 else -2.0
+                _cat_state = 10
+        elif _cat_state == 10:
+            _cat_x += _cat_vx
+            if _cat_x < 0.0 or _cat_x >= 528.0:
+                _cat_state = 0
+        tex_cat = _cargar_sprite_gimmick('gimmick_shrine_cat.png')
+        if tex_cat is not None and _cat_state != 0:
+            cap = -1; caf = False
+            if _cat_state == 2 and _cat_timer < 8:
+                cap = 0
+            elif _cat_state == 4:
+                cap = CAT_HOP_POSE[min(_cat_timer, len(CAT_HOP_POSE) - 1)]
+            elif _cat_state in (6, 10):
+                cap = 10 if (int(_cat_x) & 16) == 0 else 11
+                caf = _cat_vx > 0.0
+            elif _cat_state == 8:
+                cap = 8 if (_gimmick_tick & 16) != 0 else 9
+            if cap >= 0:
+                _draw_gimmick_frame(screen, cam, tex_cat, cap, 24, 29, _cat_x, _cat_y, 8, 18, gx, gy, caf)
+
+    elif backdrop == 'playa':
+        if active and _crab_x <= ball_wx < _crab_x + 16.0 and _crab_y <= ball_wy < _crab_y + 16.0:
+            _crab_y = max(128.0, _crab_y - 4.0)
+        if (_gimmick_tick & 7) == 0:
+            _crab_x += float(_crab_dir)
+            if _crab_dir < 0 and _crab_x <= -16.0:
+                _crab_y = min(152.0, _crab_y + 2.0)
+                _crab_dir = 1
+            elif _crab_dir > 0 and _crab_x >= 512.0:
+                _crab_y = min(152.0, _crab_y + 2.0)
+                _crab_dir = -1
+        tex_crab = _cargar_sprite_gimmick('gimmick_crab.png')
+        if tex_crab is not None:
+            fc = (_gimmick_tick >> 4) & 1
+            if active and _crab_x <= ball_wx < _crab_x + 16.0:
+                fc += 2
+            _draw_gimmick_frame(screen, cam, tex_crab, fc, 16, 16, _crab_x, _crab_y, 0, 16, gx, gy, False)
+
+        if _coco_state in (2, 4):
+            _coco_t -= 1
+            if _coco_t <= 0:
+                if _coco_state == 2:
+                    _coco_state, _coco_t = 4, 96
+                else:
+                    _coco_state, _coco_t = 2, 600
+            if active and 368.0 <= ball_wy < 384.0 and 16.0 <= ball_wx < 40.0:
+                _coco_state, _coco_seq, _coco_t = 8, 0, 0
+        elif _coco_state == 8:
+            _coco_seq += 1
+            if _coco_seq >= 12:
+                _coco_state, _coco_t = 10, 0
+        elif _coco_state == 10:
+            if _coco_t < 31:
+                _coco_t += 1
+            _coco_seq += 1
+            if _coco_seq >= 600:
+                _coco_state, _coco_t = 12, 63
+        elif _coco_state == 12:
+            _coco_t -= 1
+            if _coco_t <= 0:
+                _coco_state, _coco_t = 2, 600
+        tex_coco = _cargar_sprite_gimmick('gimmick_beach_coconut.png')
+        if tex_coco is not None:
+            mp = 0
+            if _coco_state == 4:
+                mp = 1 if (_coco_t & 16) != 0 else 0
+            elif _coco_state == 8:
+                mp = 2
+            elif _coco_state == 10:
+                mp = (2, 3, 4, 5)[min(3, (_coco_t & 0x18) >> 3)]
+            elif _coco_state == 12:
+                mp = (2, 3, 4, 5)[min(3, (_coco_t & 0x30) >> 4)]
+            _draw_gimmick_frame(screen, cam, tex_coco, mp, 32, 48, 44.0, 384.0, 0, 32, gx, gy, False)
+            if _coco_state in (8, 10):
+                ci = max(0, min(63, _coco_seq))
+                _draw_gimmick_frame(screen, cam, tex_coco, COCO_POSE[ci], 32, 48,
+                                    float(COCO_X[ci]), float(COCO_Y[ci]), 0, 32, gx, gy, False)
+
+    elif backdrop == 'estadio':
+        if _topbirds_state == 0:
+            _topbirds_x = 128.0 + float(_gimmick_tick & 63)
+            _topbirds_y = 64.0
+            _topbirds_state = 2
+        elif _topbirds_state == 2:
+            if active and ball_wy < 112.0 and 128.0 <= ball_wx < 256.0:
+                _topbirds_timer = 8
+                _topbirds_state = 4
+        elif _topbirds_state == 4:
+            _topbirds_timer -= 1
+            if _topbirds_timer <= 0:
+                _topbirds_state = 6
+        elif _topbirds_state == 6:
+            if (_gimmick_tick & 3) == 0:
+                _topbirds_y -= 1.0
+            _topbirds_x += 2.0
+            if _topbirds_x >= 512.0:
+                _topbirds_state = 0
+        tex_birds = _cargar_sprite_gimmick('gimmick_birds.png')
+        if tex_birds is not None:
+            bp = 0 if _topbirds_state == 2 else (1 if _topbirds_state == 4 else (2 if (_gimmick_tick & 8) == 0 else 3))
+            _draw_gimmick_frame(screen, cam, tex_birds, bp, 112, 24, _topbirds_x, _topbirds_y, 0, 24, gx, gy, False)
+
+        if _hedge_state == 0:
+            _hedge_x, _hedge_y, _hedge_state = 240.0, 432.0, 2
+        elif _hedge_state == 2:
+            _hedge_timer += 1
+            if (_gimmick_tick & 0x1FFF) == 0x1800 or (active and ball_wy >= 412.0):
+                _hedge_state = 4
+        elif _hedge_state == 4:
+            _hedge_y -= 2.0 if (_gimmick_tick & 1) == 0 else 1.0
+            _hedge_x -= 2.0
+            if _hedge_x < -256.0:
+                _hedge_state = 0
+        tex_hb = _cargar_sprite_gimmick('gimmick_lodge_hedge_birds.png')
+        if tex_hb is not None:
+            hp = 0 if _hedge_state != 4 else (1 + ((_gimmick_tick >> 2) & 3))
+            _draw_gimmick_frame(screen, cam, tex_hb, hp, 280, 48, _hedge_x, _hedge_y, 0, 30, gx, gy, False)
+
+    elif backdrop == 'montana':
+        if _climber_state == 2:
+            _climber_y_fp -= 4
+            cy = _climber_y_fp >> 8
+            if cy <= 396:
+                _climber_y_fp = 396 * 256
+                _climber_state, _climber_t = 8, 0
+            elif active and _climber_x <= ball_wx < _climber_x + 16.0 and ball_scr_wy >= float(cy):
+                _climber_state, _climber_t = 6, 64
+            else:
+                _climber_t += 1
+        elif _climber_state == 6:
+            _climber_y_fp += 64
+            _climber_t -= 1
+            if _climber_t <= 0:
+                _climber_state = 2
+        elif _climber_state == 8:
+            _climber_t += 1
+            if _climber_t >= 160:
+                _climber_state, _climber_t = 10, 0
+        elif _climber_state == 10:
+            cy10 = float(_climber_y_fp >> 8)
+            if active and _climber_x <= ball_wx < _climber_x + 16.0 and 0.0 <= (cy10 - ball_wy) < 8.0:
+                _climber_spd = ball_spd
+                _climber_t = 0
+                _climber_state = 12
+            else:
+                _climber_t += 1
+        elif _climber_state == 12:
+            _climber_t += 1
+            if _climber_t == 16 and _climber_spd >= 384:
+                _climber_flag_x = _climber_x
+                _climber_flag_y = float(_climber_y_fp >> 8)
+                _climber_vy_fp = 64
+                _climber_state = 14
+            elif _climber_t >= 128:
+                _climber_state = 10
+        elif _climber_state == 14:
+            _climber_vy_fp += 8
+            _climber_y_fp += _climber_vy_fp
+            if (_gimmick_tick & 3) == 0:
+                _climber_flag_x -= 1.0
+            _climber_flag_y += 1.0
+            if _climber_flag_y >= 544.0:
+                _climber_y_fp = 528 * 256
+                _climber_t = 0
+                _climber_state = 2
+        tex_cl = _cargar_sprite_gimmick('gimmick_climber.png')
+        if tex_cl is not None:
+            clp = 0
+            if _climber_state == 2:
+                clp = CLIMBER_SEQ_CLIMB[(_climber_t >> 3) & 7]
+            elif _climber_state == 8:
+                clp = CLIMBER_SEQ_FLAG[min(5, _climber_t >> 5)]
+            elif _climber_state == 10:
+                clp = CLIMBER_SEQ_WAIT[(_climber_t >> 2) & 1]
+            elif _climber_state == 12:
+                clp = 9
+            elif _climber_state == 14:
+                clp = 10
+            _draw_gimmick_frame(screen, cam, tex_cl, clp, 32, 48, _climber_x, float(_climber_y_fp >> 8), 8, 32, gx, gy, False)
+            if _climber_state == 14:
+                _draw_gimmick_frame(screen, cam, tex_cl, 11, 32, 48, _climber_flag_x, _climber_flag_y, 8, 32, gx, gy, False)
+
 """
 sprites.py - Generacion de sprites y fondo.
 
@@ -20,15 +695,6 @@ Se generan en un Surface de pygame la primera vez. La silueta del jugador
 reproduce lo que se ve en las capturas del emulador: pelo, cabeza, torso
 con polo, shorts, Piernas, y una raqueta que se mueve con el swing.
 """
-
-from __future__ import annotations
-
-import math
-import os
-
-import pygame
-
-from ..sim import court, characters
 
 FUENTE = os.path.join(os.path.dirname(__file__), '..', 'assets')
 
@@ -146,7 +812,7 @@ COLORES_DE = {
 
 
 def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
-                  bola_pos, con_banda: bool):
+                  bola_pos, con_banda: bool, es_deuce: bool = False):
     """Pista en trapecio, proyectada con la camara del original.
 
     Todo pasa por cam.proyectar(), que es la misma proyeccion que usa la
@@ -175,9 +841,87 @@ def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
     emulador (romtools/colorpelota.py). El clon pintaba la pista azul antes,
     que no se parecia en nada.
     """
-    surf = next((c for c in court.COURTS if c['key'] == court_key),
+    surf = next((c for c in court.COURTS if c['key'] == court_key or c['backdrop'] == court_key),
                 court.COURTS[0])
-    COLORES = COLORES_DE[surf['backdrop']]
+    backdrop = surf['backdrop']
+    COLORES = COLORES_DE[backdrop]
+
+    ruta_512 = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'fondos', f'pista_512_{backdrop}.png')
+    if os.path.exists(ruta_512):
+        key_512 = backdrop + '_512'
+        if key_512 not in _PISTA_CACHE:
+            try:
+                _PISTA_CACHE[key_512] = pygame.image.load(ruta_512).convert_alpha()
+            except Exception:
+                _PISTA_CACHE[key_512] = None
+        pista_512 = _PISTA_CACHE.get(key_512)
+        if pista_512 is not None:
+            pan = cam.pan_px() if callable(getattr(cam, 'pan_px', None)) else getattr(cam, 'pan_px', (0, 0))
+            ps = float(getattr(cam, 'pan_scale', 1.0)) or 1.0
+            gx, gy = pan[0] / ps, pan[1] / ps
+            a2 = max(0, min(256, int(round(128.0 - gx))))
+            a6 = max(0, min(287, int(round(128.0 - gy))))
+            if backdrop == 'montana':
+                _wrap_blit_256(screen, _cargar_fondo_bg2('montana_bg2_512.png', False),
+                               a2 + ((a2 - 128) >> 3), a6 + (a6 >> 3))
+            _blit_256(screen, pista_512, -128.0 + gx, -129.0 + gy)
+
+            try:
+                juez_izq = _cargar_sprite_juez(f'juez_izq_{backdrop}.png')
+                if juez_izq is None:
+                    juez_izq = _cargar_sprite_juez('juez_izq_noche.png')
+                if juez_izq:
+                    _blit_256(screen, juez_izq, -73.0 + gx, gy)
+
+                juez = _cargar_sprite_juez(f'juez_{backdrop}.png')
+                if juez is None:
+                    juez = _cargar_sprite_juez('juez_noche.png')
+                if juez:
+                    _blit_256(screen, juez, 251.0 + gx, 47.0 + gy)
+            except Exception:
+                pass
+
+            if (backdrop == 'playa' or surf.get('gimmick') == 'oleaje'):
+                _dibujar_oleaje(screen, cam)
+                palms = _cargar_fondo_bg2('playa_palms_512.png', True)
+                if palms is not None:
+                    _blit_256(screen, palms, -128.0 + gx, -129.0 + gy)
+            elif backdrop == 'estadio':
+                cyc = _gimmick_tick % 864
+                if cyc < 384:
+                    nubes = _cargar_fondo_bg2('estadio_nubes_512.png', True)
+                    fade_c = 1.0 if cyc < 256 else (float(320 - cyc) / 64.0 if cyc < 320 else 0.0)
+                    if nubes is not None and fade_c > 0.0:
+                        _wrap_blit_256(screen, nubes, (a2 + (_gimmick_tick >> 1)) & 511, a6,
+                                       pygame.BLEND_RGB_ADD, fade_c)
+                else:
+                    sc = cyc - 384
+                    if sc >= 416:
+                        nubes = _cargar_fondo_bg2('estadio_nubes_512.png', True)
+                        _wrap_blit_256(screen, nubes, (a2 + (_gimmick_tick >> 1)) & 511, a6,
+                                       pygame.BLEND_RGB_ADD, float(sc - 416) / 64.0)
+                    else:
+                        fade_s = float(sc) / 64.0 if sc < 64 else (1.0 if sc < 320 else (float(384 - sc) / 64.0 if sc < 384 else 0.0))
+                        sombra = _cargar_fondo_bg2('estadio_sombra_512.png', True)
+                        if sombra is not None and fade_s > 0.0:
+                            _wrap_blit_256(screen, sombra, a2, a6, pygame.BLEND_RGB_SUB, fade_s)
+            elif backdrop == 'templo':
+                torii = _cargar_fondo_bg2('templo_torii_512.png', True)
+                if torii is not None:
+                    aa_t = a2 + ((a2 - 128) >> 1)
+                    ae_t = 0 if a6 < 192 else 144 + (a6 - 192) + ((a6 - 192) >> 1)
+                    _blit_256(screen, torii, -float(aa_t), -float(ae_t) - 1.0)
+            elif backdrop == 'resort':
+                terr = _cargar_fondo_bg2('resort_terrace_512.png', True)
+                if terr is not None:
+                    aa_r, ae_r = a2, a6
+                    if a6 >= 128:
+                        aa_r = a2 + (a2 >> 2) - 32
+                        ae_r = 127 if a6 < 160 else 127 + (a6 - 160) + ((a6 - 160) >> 2)
+                    _blit_256(screen, terr, -float(aa_r), -float(ae_r) - 1.0)
+            _dibujar_gimmicks(screen, cam, backdrop, bola_pos, es_deuce)
+
+            return
     col_in = COLORES['dentro']
     col_lejos = COLORES['lejos']
     col_out = COLORES['out']
@@ -325,14 +1069,15 @@ def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
 
     # Jueces de linea y de silla (espejo exacto de Godot court_view)
     try:
-        px, py = cam.pan_px() if hasattr(cam, 'pan_px') else (int(round(cam.pan_x)), int(round(cam.pan_y)))
-        juez_izq = _cargar_sprite_juez(f'juez_izq_{court_key}.png')
+        pan = cam.pan_px() if callable(getattr(cam, 'pan_px', None)) else getattr(cam, 'pan_px', (0, 0))
+        px, py = int(pan[0]), int(pan[1])
+        juez_izq = _cargar_sprite_juez(f'juez_izq_{backdrop}.png')
         if juez_izq is None:
             juez_izq = _cargar_sprite_juez('juez_izq_noche.png')
         if juez_izq:
             screen.blit(juez_izq, (-73 + px, py))
 
-        juez = _cargar_sprite_juez(f'juez_{court_key}.png')
+        juez = _cargar_sprite_juez(f'juez_{backdrop}.png')
         if juez is None:
             juez = _cargar_sprite_juez('juez_noche.png')
         if juez:
@@ -523,3 +1268,323 @@ def sprite_pelota(esc: int = 1) -> Surface:
                         pygame.Rect(2, 2, r * 2 - 2, r * 2 - 2),
                         0.5, 2.6, 2)
     return s
+
+
+# ============================================================================
+# ANIMACIONES DEL ROM (anim_acciones.json + anim_atlas.png)
+# Espejo simétrico y determinista de smash-tennis-godot/src/render/court_view.gd
+# ============================================================================
+
+PXM_REF = {"cerca": 18.5093, "lejos": 14.7841}
+SAQUE_MARCA = 60
+SAQUE_PREP = 10
+SAQUE_CONTACTO = 93
+SAQUE_FIN = 160
+SAQUE_RITMO = 33.0 / 24.0
+SWING_INICIO = 32
+SWING_DUR = 0.30
+DIVE_DUR = 0.55
+# 0,70 s = los 42 frames medidos del ROM para levantarse tras el buceo
+# ($01:A747, HALLAZGOS 30.1).  Tiene que ser el MISMO que player.py::caido.
+CAIDO_DUR = 0.70
+UMBRAL_PASOS = 0.8
+
+_anim_atlas = None
+_anim_rects = {}
+_anim_k = {"cerca": 7.0, "lejos": 5.5}
+_anim_clips = {"cerca": {}, "lejos": {}}
+_anim_est = {}
+_atlases_personajes = {}
+
+
+def _dur_clip(c: dict) -> int:
+    return sum(int(fr[1]) for fr in c.get("fotogramas", []))
+
+
+def _plano_clip(fotogramas: list) -> list:
+    out = []
+    for fr in fotogramas:
+        h = fr[0]
+        count = int(fr[1])
+        dx = float(fr[2])
+        for _ in range(count):
+            out.append([h, dx])
+    return out
+
+
+def _cargar_animaciones():
+    global _anim_atlas, _anim_rects, _anim_k, _anim_clips
+    if _anim_atlas is not None:
+        return
+    ruta_anim = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'anim', 'anim_acciones.json')
+    ruta_atlas = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'anim', 'anim_atlas.png')
+    if not os.path.exists(ruta_anim) or not os.path.exists(ruta_atlas):
+        return
+    try:
+        with open(ruta_anim, 'r', encoding='utf-8') as f:
+            doc = json.load(f)
+        _anim_atlas = pygame.image.load(ruta_atlas).convert_alpha()
+        for h, info in doc.get("poses", {}).items():
+            r = info.get("rect")
+            if r:
+                _anim_rects[h] = pygame.Rect(int(r[0]), int(r[1]), int(r[2]), int(r[3]))
+        k = doc.get("anclaje_k")
+        if k:
+            _anim_k["cerca"] = float(k.get("cerca", 7.0))
+            _anim_k["lejos"] = float(k.get("lejos", 5.5))
+        for lado in ["cerca", "lejos"]:
+            _anim_clips[lado] = {}
+            cl = doc.get("lados", {}).get(lado, {}).get("clips", {})
+            for acc, lst in cl.items():
+                if not isinstance(lst, list) or not lst:
+                    continue
+                sorted_lst = sorted(lst, key=_dur_clip)
+                c = sorted_lst[len(sorted_lst) // 2]
+                _anim_clips[lado][acc] = {
+                    "frames": _plano_clip(c.get("fotogramas", [])),
+                    "marca": int(c.get("marca", 0))
+                }
+            for acc in ["espera", "pasos", "saque_pica"]:
+                if acc in cl and isinstance(cl[acc], dict) and "fotogramas" in cl[acc]:
+                    _anim_clips[lado][acc] = {
+                        "frames": _plano_clip(cl[acc]["fotogramas"]),
+                        "marca": 0
+                    }
+    except Exception as e:
+        print(f"Error cargando animaciones: {e}")
+
+
+def actualizar_animaciones(dt: float = 1.0 / 60.0):
+    global _anim_est
+    for idx in _anim_est:
+        _anim_est[idx]["t"] += dt
+
+
+def _reloj(j, acc: str) -> float:
+    global _anim_est
+    idx = getattr(j, "idx", 0)
+    r = _anim_est.get(idx)
+    if r is None or r.get("acc") != acc:
+        _anim_est[idx] = {"acc": acc, "t": 0.0}
+        return 0.0
+    return float(r.get("t", 0.0))
+
+
+def _ultimo_smash(partido) -> bool:
+    if not partido:
+        return False
+    sh = getattr(partido, "ultimo_golpe", None)
+    if isinstance(sh, dict):
+        return sh.get("family", "") == "SMASH"
+    return getattr(sh, "family", "") == "SMASH"
+
+
+def _jugador_flip(j, partido) -> bool:
+    if getattr(j, "caido", 0.0) > 0.0 or getattr(j, "dive_t", 0.0) > 0.0:
+        return (j.vx * float(j.lado)) < -0.2
+    arm = int(getattr(j.ch, "arm", 1) if not isinstance(j.ch, dict) else j.ch.get("arm", 1))
+    if getattr(j, "sacando", False) or getattr(j, "en_saque", False):
+        return arm == 0
+    if getattr(j, "swing_t", 0.0) > 0.0:
+        diestro = (arm == 1)
+        dx_rel = 0.0
+        ball = getattr(partido, "ball", None)
+        if ball is not None:
+            bx = getattr(getattr(ball, "ball", ball), "x", j.x)
+            dx_rel = (bx - j.x) * float(j.lado)
+        es_forehand = (dx_rel * (1.0 if diestro else -1.0) >= 0.0)
+        return es_forehand != diestro
+    vel = j.vel_actual() if callable(getattr(j, "vel_actual", None)) else math.hypot(getattr(j, "vx", 0.0), getattr(j, "vz", 0.0))
+    if vel > UMBRAL_PASOS:
+        return (j.vx * float(j.lado)) < -0.2
+    return arm == 0
+
+
+def _frame_animacion(j, lado: str, partido) -> list:
+    clips = _anim_clips.get(lado, {})
+    if not clips:
+        return []
+    acc = ""
+    k = 0
+    idx = getattr(j, "idx", 0)
+    rr = _anim_est.get(idx)
+    caido = getattr(j, "caido", 0.0)
+    dive_t = getattr(j, "dive_t", 0.0)
+    sacando = getattr(j, "sacando", False)
+    en_saque = getattr(j, "en_saque", False)
+    swing_t = getattr(j, "swing_t", 0.0)
+    vel = j.vel_actual() if callable(getattr(j, "vel_actual", None)) else math.hypot(getattr(j, "vx", 0.0), getattr(j, "vz", 0.0))
+
+    if caido > 0.0 or dive_t > 0.0:
+        acc = "buceo"
+        t = (DIVE_DUR - dive_t) if dive_t > 0.0 else DIVE_DUR + (CAIDO_DUR - caido)
+        k = int(t * 60.0)
+    elif sacando:
+        if rr is None or rr.get("fase") != "viento":
+            rr = {"acc": "saque", "t": 0.0, "fase": "viento"}
+            _anim_est[idx] = rr
+        acc = "saque"
+        t_val = float(rr.get("t", 0.0))
+        k = max(0, min(SAQUE_CONTACTO - 1, int(SAQUE_MARCA + int(t_val * 60.0 * SAQUE_RITMO))))
+    elif en_saque and getattr(j, "pica_t", 0.0) > 0.0:
+        if rr is not None:
+            rr["fase"] = ""
+        acc = "saque_pica"
+        k = max(0, int(math.floor((getattr(j, "pica_dur", 0.0) - getattr(j, "pica_t", 0.0)) * 60.0)))
+    elif en_saque and vel <= UMBRAL_PASOS:
+        if rr is not None:
+            rr["fase"] = ""
+        acc = "saque"
+        k = SAQUE_PREP
+    elif swing_t > 0.0 and rr is not None and (rr.get("fase") in ["viento", "remate"]):
+        if rr.get("fase") == "viento":
+            rr["fase"] = "remate"
+        acc = "saque"
+        k = SAQUE_CONTACTO + int((SWING_DUR - swing_t) * 60.0)
+    elif swing_t > 0.0:
+        if rr is not None:
+            rr["fase"] = ""
+        if getattr(j, "ultimo_fue_alcance", False) and "alcance" in clips:
+            acc = "alcance"
+        elif _ultimo_smash(partido) and "smash" in clips:
+            acc = "smash"
+        else:
+            acc = "derecha"
+        if acc not in clips:
+            acc = "derecha"
+        k = SWING_INICIO + int((SWING_DUR - swing_t) * 60.0)
+    elif vel > UMBRAL_PASOS:
+        acc = "pasos"
+        k = int(_reloj(j, "pasos") * 60.0)
+    elif rr is not None and rr.get("fase") == "remate":
+        rr["fase"] = "recup"
+        rr["t_fin"] = float(rr.get("t", 0.0))
+        acc = "saque"
+        k = SAQUE_CONTACTO + int(SWING_DUR * 60.0)
+    elif rr is not None and rr.get("fase") == "recup":
+        acc = "saque"
+        k = SAQUE_CONTACTO + int(SWING_DUR * 60.0) + int((float(rr.get("t", 0.0)) - float(rr.get("t_fin", 0.0))) * 60.0)
+        if k > SAQUE_FIN:
+            acc = "espera"
+            k = int(_reloj(j, "espera") * 60.0)
+    else:
+        acc = "espera"
+        k = int(_reloj(j, "espera") * 60.0)
+
+    if acc not in clips:
+        return []
+    fr_list = clips[acc]["frames"]
+    if not fr_list:
+        return []
+    if acc in ["pasos", "espera", "saque_pica"]:
+        k = k % len(fr_list)
+    else:
+        k = max(0, min(k, len(fr_list) - 1))
+    return fr_list[k]
+
+
+def _paletizar_atlas(src_surf: pygame.Surface, ch) -> pygame.Surface:
+    idx = getattr(ch, "idx", 0) if not isinstance(ch, dict) else ch.get("idx", 0)
+    pal = characters.PALETAS_ROM.get(idx, characters.PALETAS_ROM[0])
+    p_shirt = pal["shirt"]
+    p_hair = pal["hair"]
+    p_skin = pal["skin"]
+    p_shorts = pal["shorts"]
+
+    s0, s1, s2 = p_shirt[0], p_shirt[1], p_shirt[2]
+    h0, h1, h2 = p_hair[0], p_hair[1], p_hair[2]
+    k0, k1, k2, k3 = p_skin[0], p_skin[1], p_skin[2], p_skin[3]
+    sh0, sh1, sh2, sh3 = p_shorts[0], p_shorts[1], p_shorts[2], p_shorts[3]
+
+    swapped = src_surf.copy()
+    px = pygame.PixelArray(swapped)
+
+    # Camiseta cerca (base rojo)
+    px.replace((198, 0, 0), s0)
+    px.replace((165, 0, 0), s1)
+    px.replace((132, 0, 0), s2)
+
+    # Camiseta lejos (anim_atlas: 206,41,16 y 165,41,16)
+    px.replace((206, 41, 16), s0)
+    px.replace((165, 41, 16), s1)
+
+    # Pelo cerca (base azul)
+    px.replace((66, 123, 189), h0)
+    px.replace((24, 90, 140), h1)
+    px.replace((24, 57, 115), h2)
+    px.replace((16, 16, 66), h2)
+
+    # Pelo lejos (anim_atlas: 189,173,0 / 165,132,107 / 107,66,0)
+    px.replace((189, 173, 0), h0)
+    px.replace((165, 132, 107), h1)
+    px.replace((107, 66, 0), h2)
+
+    # Tono de piel (4 tonos de la ROM SNES)
+    px.replace((239, 173, 99), k0)
+    px.replace((206, 140, 66), k1)
+    px.replace((181, 115, 41), k2)
+    px.replace((148, 90, 24), k3)
+
+    # Pantaloncillo / falda lejos (anim_atlas: 41,41,99)
+    px.replace((41, 41, 99), sh1)
+
+    if sh0 != (255, 255, 255):
+        px.replace((255, 255, 255), sh0)
+        px.replace((214, 214, 214), sh1)
+        px.replace((165, 165, 165), sh2)
+        px.replace((115, 115, 115), sh3)
+
+    del px
+    return swapped
+
+
+def _obtener_atlas_personaje(ch):
+    global _atlases_personajes, _anim_atlas
+    if _anim_atlas is None:
+        return None
+    idx = getattr(ch, "idx", 0) if not isinstance(ch, dict) else ch.get("idx", 0)
+    if idx in _atlases_personajes:
+        return _atlases_personajes[idx]
+    if idx == 0:
+        _atlases_personajes[0] = _anim_atlas
+        return _anim_atlas
+    swapped = _paletizar_atlas(_anim_atlas, ch)
+    _atlases_personajes[idx] = swapped
+    return swapped
+
+
+def dibujar_jugador(screen: pygame.Surface, cam, j, partido=None):
+    _cargar_animaciones()
+    lado = "cerca" if getattr(j, "lado", 1) > 0 else "lejos"
+    fr = []
+    if _anim_atlas is not None and _anim_clips.get(lado):
+        fr = _frame_animacion(j, lado, partido)
+    if fr and fr[0] in _anim_rects:
+        pose_hash = fr[0]
+        dx_val = float(fr[1])
+        rect = _anim_rects[pose_hash]
+        esc = cam.px_m_vertical(j.z) / float(PXM_REF[lado])
+        pr = cam.proyectar(j.x, j.z)
+        w = max(1, int(round(rect.w * esc)))
+        h = max(1, int(round(rect.h * esc)))
+        ox = int(round(pr[0] + esc * (dx_val - _anim_k[lado])))
+        oy = int(round(pr[1])) - h
+
+        flip = _jugador_flip(j, partido)
+        atlas = _obtener_atlas_personaje(getattr(j, "ch", None))
+        if atlas is None:
+            atlas = _anim_atlas
+        sub = atlas.subsurface(rect)
+        if sub.get_width() != w or sub.get_height() != h:
+            sub = pygame.transform.scale(sub, (w, h))
+        if flip:
+            sub = pygame.transform.flip(sub, True, False)
+        screen.blit(sub, (ox, oy))
+        return
+
+    # Fallback to static sprite
+    alto = 2.40 * cam.px_m_vertical(j.z)
+    sp = sprite_jugador(j.ch, alto)
+    pr = cam.proyectar(j.x, j.z)
+    screen.blit(sp, (int(pr[0]) - sp.get_width() // 2, int(pr[1]) - sp.get_height()))
+

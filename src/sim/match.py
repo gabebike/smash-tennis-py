@@ -122,10 +122,13 @@ class Partido:
         self.estado = Estado.ESPERA_SAQUE
         self.rally = 1.0          # rampa de velocidad, se resetea en cada punto
         self.t = 0.0
-        self.ball = BallSim(self.surface)
+        self.ball = BallSim(self.surface, court_key=self.court_def['key'])
         self.ref = referee.Referee(dobles)
+        self.bola_muerta_pos: tuple[float, float, float] | None = None
         self.ultimo_golpe: shots.Shot | None = None
         self.golpes_totales = 0
+        self.terreno_sfx_seq = 0
+        self.terreno_sfx_tipo = ''
         self.ultimo_jugador: int | None = None
         self.punto_ganador: int | None = None
         self.ganador: int | None = None
@@ -175,9 +178,13 @@ class Partido:
         if self.estado == Estado.ESPERA_SAQUE:
             self._tick_espera_saque(dt)
         elif self.estado == Estado.TOSS:
-            # En el toss la pelota sigue viva en el aire; si nadie la golpea y
-            # toca el suelo, es falta reglamentaria de saque.
-            if self.ball.ball.y <= BALL_R and self.ball.ball.vy <= 0.0:
+            # ROM $01:91CB..$9204: si el sacador no hace swing antes de que la
+            # pelota vuelva a la altura de la mano, la recoge limpiamente y
+            # vuelve a ESPERA_SAQUE sin falta ni perdida de punto.
+            srv = self.get(self.serve_index)
+            if self.ball.ball.vy < 0.0 and self.ball.ball.y <= 0.85 and srv.swing_t <= 0.0:
+                self.recoger_toss()
+            elif self.ball.ball.y <= BALL_R and self.ball.ball.vy <= 0.0:
                 self._falla(self.serve_index)
         elif self.estado == Estado.PUNTO:
             # LA PELOTA SALE DE ESCENA AL ACABAR EL PUNTO (espejo de match.gd).
@@ -186,14 +193,17 @@ class Partido:
             # lateral de dobles (traza_pelota/traza.txt, 4843 frames). Aqui se
             # congela y se deja de dibujar en los mismos limites medidos.
             b = self.ball.ball
-            if (abs(b.x) > court.COURT_W_DBL * 0.5 + 0.5
-                    or abs(b.z) > court.BASELINE_HALF + 3.0):
-                b.alive = False
-                b.vx = 0.0
-                b.vy = 0.0
-                b.vz = 0.0
-                b.in_play = False
-            if self.t > self.punto_t + 2.6:
+            if b.terrain_mode not in (12, 14):
+                if abs(b.x) > 13.5 or b.z < -38.0 or b.z > 27.0:
+                    b.alive = False
+                    b.vx = 0.0
+                    b.vy = 0.0
+                    b.vz = 0.0
+            if b.terrain_mode in (2, 6, 12, 14):
+                dur_punto = 3.8
+            else:
+                dur_punto = 3.4 if (b.z < -13.0 or b.z > 14.0) else 2.6
+            if self.t > self.punto_t + dur_punto:
                 self._siguiente_tras_punto()
 
     punto_t = 0.0
@@ -224,6 +234,13 @@ class Partido:
         srv.caido = 0.0
         srv._saque_lado_x = signo_x
 
+        if self.ball and self.ball.ball and (self.ball.ball.bounces > 0 or self.estado == Estado.PUNTO):
+            b_old = self.ball.ball
+            if b_old.terrain_mode in (2, 4, 6, 12, 14):
+                self.bola_muerta_pos = None
+            else:
+                self.bola_muerta_pos = (b_old.x, b_old.y, b_old.z)
+
         b = self.ball.ball
         b.x = srv.x
         b.z = srv.z - float(srv.lado) * 0.35
@@ -232,12 +249,21 @@ class Partido:
         b.spin = 0.0
         b.bounces = 0
         b.in_play = False
+        b.terrain_mode = 0
+        b.terrain_timer = 0
+        b.wall_cd = 0.0
+        b.cliff_ledge_cd = 0.0
+        b.terrain_event_pos = None
 
 
         for p in self.jugadores:
             p.en_saque = False
             p.sacando = False
             p._serve_ready = 0
+            p.pica_t = 0.0
+            p.pica_dur = 0.0
+            p._ai_saque_pico = False
+            p.swing_buffer = 0.0
         srv.en_saque = True
         self.rally = 1.0
         self.estado = Estado.ESPERA_SAQUE
@@ -273,6 +299,11 @@ class Partido:
                 comp_rec.vx = comp_rec.vz = 0.0
 
     def lanzar_toss(self, jugador: Player):
+        if self.estado != Estado.ESPERA_SAQUE or jugador.idx != self.serve_index or jugador.sacando or jugador.pica_t > 0.0:
+            return
+        self.bola_muerta_pos = None
+        jugador._serve_ready = 0
+        jugador.swing_buffer = 0.0
         b = self.ball.ball
         b.x = jugador.x
         b.y = 0.90
@@ -305,6 +336,29 @@ class Partido:
         jugador.en_saque = False
         jugador.sacando = True
         self.estado = Estado.TOSS
+
+    def recoger_toss(self):
+        """Recoge la pelota lanzada al aire si el sacador no efectua swing."""
+        srv = self.get(self.serve_index)
+        srv.en_saque = True
+        srv.sacando = False
+        srv.swing_t = 0.0
+        srv.bucle_swing = 0.0
+        srv.swing_buffer = 0.0
+        srv.pica_t = 0.0
+        srv.pica_dur = 0.0
+        srv._serve_ready = 0
+        srv._ai_saque_pico = True
+        b = self.ball.ball
+        b.x = srv.x
+        b.z = srv.z - float(srv.lado) * 0.35
+        b.y = 0.90
+        b.vx = b.vy = b.vz = 0.0
+        b.spin = 0.0
+        b.bounces = 0
+        b.alive = False
+        b.in_play = False
+        self.estado = Estado.ESPERA_SAQUE
 
     # ------------------------------------------------------------------
     def golpear(self, jugador: Player, boton: str, direccion: float,
@@ -643,7 +697,65 @@ class Partido:
         # procesar los mismos y el punto se contaria dos veces
         ev = self.ball.events
         self.ball.events = []
+        b = self.ball.ball
+        wall_calls = {
+            'wall_left': referee.Call.WALL_LEFT,
+            'wall_right': referee.Call.WALL_RIGHT,
+            'wall_up': referee.Call.WALL_UP,
+            'wall_down': referee.Call.WALL_DOWN,
+        }
         for e in ev:
+            if e in wall_calls:
+                self.terreno_sfx_tipo = 'wall'
+                self.terreno_sfx_seq += 1
+                if self.estado in (Estado.TOSS, Estado.SAQUE):
+                    self.falta_saque()
+                    return
+                if self.estado == Estado.RALLY:
+                    wc = wall_calls[e]
+                    if b.bounces >= 1:
+                        if b.crossed_net:
+                            self._gana(self.ultimo_jugador, wc)
+                        else:
+                            self._falla(self.ultimo_jugador, wc)
+                    else:
+                        self._falla(self.ultimo_jugador, wc)
+                    return
+                continue
+            if e in ('pond_splash', 'sea_splash'):
+                self.terreno_sfx_tipo = 'water'
+                self.terreno_sfx_seq += 1
+                if self.estado in (Estado.TOSS, Estado.SAQUE):
+                    self.falta_saque()
+                    return
+                if self.estado == Estado.RALLY:
+                    if b.bounces >= 2:
+                        if b.crossed_net:
+                            self._gana(self.ultimo_jugador)
+                        else:
+                            self._falla(self.ultimo_jugador)
+                    else:
+                        self._falla(self.ultimo_jugador, referee.Call.SPLASH)
+                    return
+                continue
+            if e == 'cliff_fall':
+                if self.estado in (Estado.TOSS, Estado.SAQUE):
+                    self.falta_saque()
+                    return
+                if self.estado == Estado.RALLY:
+                    if b.bounces >= 2:
+                        if b.crossed_net:
+                            self._gana(self.ultimo_jugador)
+                        else:
+                            self._falla(self.ultimo_jugador)
+                    else:
+                        self._falla(self.ultimo_jugador, referee.Call.OUT_VANISH)
+                    return
+                continue
+            if e == 'rock_ledge':
+                self.terreno_sfx_tipo = 'rock'
+                self.terreno_sfx_seq += 1
+                continue
             if e.startswith('bounce') or e == 'dead':
                 self._al_rebotar()
                 return

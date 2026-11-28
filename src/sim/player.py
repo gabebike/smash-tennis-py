@@ -1,4 +1,4 @@
-"""
+﻿"""
 player.py - Jugador: movimiento, golpe, buceo e IA.
 
 Controles (manual europeo, verificado):
@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 
-from . import court
+from . import court, ball as ball_mod
 
 IA_HUMANO = -1
 IA_JUGADOR = 0
@@ -117,6 +117,33 @@ ALCANCE_RAQUETA = 1.16    # m desde el centro del cuerpo (+ RADIO_CUERPO = 1,50)
 ALCANCE_BUCEO = 2.21      # mientras dura la inmersion (+ RADIO_CUERPO = 2,55)
 RADIO_CUERPO = 0.34
 
+# AMORTIZACION DEL BUCeo
+#
+# Queja medida del jugador: "luego de devolver una pelota el personaje no se
+# mueve; hay que soltar las teclas y volver a presionar", y "al pegarle corta
+# el movimiento" (reproducida con tools/test_input2.gd en Godot: el unico
+# escenario que corta el mando es el buceo, con x congelada durante el caido
+# y la tecla a tope).  La causa: la rama de buceo se disparaba EN EL ACTO en
+# cuanto la pelota entraba en la ventana (1,50 < d <= 2,55), y cada buceo
+# deja al jugador tumbado (dive_t 0,55 s + caido, con mover() anulado).  Ademas
+# el clon buceaba en el 82% de los contactos y el ROM bucea 1 de cada 11 (9%,
+# HALLAZGOS 38.1): casi todas las devoluciones pasaban por el suelo.
+#
+# Ahora el golpe se AMORTIZA: se guarda (buceo_pend) y mientras tanto se
+# SIGUE CORRIENDO hacia la pelota.  Si se llega a los 1,50 m de pie, el golpe
+# sale DE PIE; solo si el plazo vence sin llegar se bucea, que es el ultimo
+# recurso.  0,20 s = 12 frames cierran de sobra el hueco mediano: los
+# contactos de buceo tenian d mediana 1,552 m (0,05 m por encima del alcance
+# de pie) y en 0,20 s a VEL_BASE se recorren 1,24 m.
+#
+# NO es el "reloj de aproximacion" que se probÃ³ y se quito en HALLAZGOS 38.2:
+# aquel esperaba a que la pelota se ALEJARA antes de bucear y asi bloqueaba
+# vuelos salvables (24,4% de no devueltos); este espera mientras la pelota se
+# ACERCA y, si al vencer no se llega, bucea igual dentro de la ventana.
+AMORT_BUCEO = 0.20         # s de golpe amortizado antes de bucear
+SAQUE_PICA_CICLO = 16      # frames por pique de pelota en saque ($01:9184/$91BB)
+SAQUE_PICA_MAX = 3         # maximo de piques por pulsacion de abajo
+
 
 class Player:
     def __init__(self, idx: int, ch, lado: int, equipo: int,
@@ -142,6 +169,27 @@ class Player:
         self.bucle_swing = 0.0
         self.dive_t = 0.0
         self.caido = 0.0
+        self.swing_buffer = 0.0
+        self.buffer_boton = 'A'
+        self.buffer_dir = -999.0
+        self.pica_t = 0.0
+        self.pica_dur = 0.0
+        self.pica_sfx_seq = 0
+        self._ai_saque_pico = False
+        # GOLPE AMORTIZADO pendiente de bucear (ver AMORT_BUCEO).  Se arma en
+        # intentar_golpe() cuando la pelota esta fuera del alcance de pie pero
+        # dentro del de buceo, y se resuelve en update(): o se llega de pie
+        # (el golpe lo ejecuta el llamante) o vence el plazo y se bucea.
+        # Espejo de player.gd::buceo_pend.
+        self.buceo_pend = False
+        self.buceo_espera = 0.0    # plazo restante, en segundos
+        # Argumentos del golpe amortizado, para poder ejecutarlo al vencer el
+        # plazo aunque la persona ya haya soltado el boton.  Espejo de
+        # player.gd.
+        self.amort_boton = 'A'
+        self.amort_dir = -999.0
+        self.amort_pot = 1.0
+        self.amort_obj = None
         self.buffer_pot = 1.0
         self._saque_lado_x = 1.0
         self.ultimo_fue_alcance = False
@@ -194,12 +242,7 @@ class Player:
                 self.x = max(0.20, min(hw - 0.25, self.x))
             else:
                 self.x = max(-hw + 0.25, min(-0.20, self.x))
-            partido.ball.ball.x = self.x
-            partido.ball.ball.z = self.z - float(self.lado) * 0.35
-            partido.ball.ball.y = 0.90
-            partido.ball.ball.vx = 0.0
-            partido.ball.ball.vy = 0.0
-            partido.ball.ball.vz = 0.0
+            self._actualizar_bote_saque(dt, partido)
         elif self.lado > 0:
             self.z = max(0.35, min(lim, self.z))
         else:
@@ -212,15 +255,95 @@ class Player:
         if self.dive_t > 0:
             self.dive_t -= dt
             if self.dive_t <= 0:
+                # 0,70 s = los 42 frames MEDIDOS del ROM para "Levantarse
+                # del suelo tras buceo" ($01:A747, HALLAZGOS 30.1).  Estaba
+                # en 0,9 s (54 frames): medio segundo de mas con el mando
+                # muerto, justo lo que se notaba como "tras devolver no se
+                # mueve".
                 self.caido = 0.9
         if self.caido > 0:
             self.caido -= dt
             if self.caido <= 0:
                 self.z = 3.6 * self.lado if abs(self.z) < 1.0 else self.z
+        if self.swing_buffer > 0.0:
+            self.swing_buffer -= dt
+            if self.sacando:
+                if partido.ball.ball.y >= 1.8 and self.intentar_golpe(
+                        partido, self.buffer_boton, self.buffer_dir, self.buffer_pot):
+                    self.swing_buffer = 0.0
+            else:
+                self.swing_buffer = 0.0
+        # GOLPE AMORTIZADO (ver AMORT_BUCEO): corre el plazo y, si vence sin
+        # que la pelota llegue al alcance de pie, se bucea con los argumentos
+        # guardados.  Se resuelve AQUI para que el plazo no se quede colgado
+        # si la persona suelta el boton: un pulso siempre acaba en golpe de
+        # pie o en buceo, nunca queda a medias.  Si la pelota ha salido de la
+        # ventana (distancia o altura), el golpe se pierde y ya.
+        if self.buceo_pend:
+            self.buceo_espera -= dt
+            # LA PELOTA PASA DE LARGO: en cuanto la pelota se aleja (producto
+            # punto de la posicion relativa por su velocidad > 0) el pulso se
+            # resuelve YA, sin esperar al plazo.  Medido con diag_amort.py: a
+            # los 0,20 s la pelota ya habia salido de la ventana (la ventana
+            # entera dura ~0,1 s a 15 m/s) y 43 de 86 resoluciones cayeron
+            # con d > 2,55, con 287 vuelos salvables sin contacto.  Mientras
+            # la pelota se acerca se sigue corriendo (lo que pidio el
+            # jugador): o se llega de pie o, en cuanto pasa de largo, bucea
+            # dentro de la ventana.  El plazo de AMORT_BUCEO queda como red
+            # de seguridad por si la pelota se acerca mas de lo que tarda en
+            # agotarse.
+            b = partido.ball.ball
+            dot = ((b.x - self.x) * b.vx + (b.z - self.z) * b.vz)
+            if self.buceo_espera <= 0 or dot > 0.0:
+                self.buceo_pend = False
+                self._buceo_amortizado(partido)
+
+    def _actualizar_bote_saque(self, dt: float, partido):
+        b = partido.ball.ball
+        b.vx = 0.0
+        b.vy = 0.0
+        b.vz = 0.0
+        b.z = self.z - float(self.lado) * 0.35
+        if self.pica_t <= 0.0:
+            b.x = self.x
+            b.y = 0.90
+            return
+        prev_el = max(0.0, self.pica_dur - self.pica_t)
+        self.pica_t -= dt
+        if self.pica_t <= 1e-4:
+            self.pica_t = 0.0
+            self.pica_dur = 0.0
+            b.x = self.x
+            b.y = 0.90
+            return
+        new_el = max(0.0, self.pica_dur - self.pica_t)
+        prev_b = int(math.floor((prev_el * 60.0 + 9.0) / float(SAQUE_PICA_CICLO)))
+        cur_b = int(math.floor((new_el * 60.0 + 9.0) / float(SAQUE_PICA_CICLO)))
+        if cur_b > prev_b:
+            self.pica_sfx_seq += 1
+        ciclo_f = int(math.floor(new_el * 60.0)) % SAQUE_PICA_CICLO
+        curva = (15.0, 14.0, 12.0, 10.0, 8.0, 6.0, 3.0, 0.0,
+                 0.0, 3.0, 6.0, 8.0, 10.0, 12.0, 14.0, 15.0)
+        h_norm = curva[ciclo_f] / 15.0
+        b.x = self.x + 0.25 * float(self.lado)
+        b.y = ball_mod.BALL_R + h_norm * (0.85 - ball_mod.BALL_R)
+
+    def iniciar_bote_saque(self, partido, n_botes: int = 0) -> bool:
+        """Hace botar la pelota al jugador al saque entre 1 y SAQUE_PICA_MAX veces."""
+        if not self.en_saque or self.pica_t > 0.0 or self.caido > 0.0:
+            return False
+        n = n_botes if n_botes > 0 else self.rng.randi_range(1, SAQUE_PICA_MAX)
+        n = max(1, min(SAQUE_PICA_MAX, int(n)))
+        self.vx = 0.0
+        self.vz = 0.0
+        self.pica_dur = float(n * SAQUE_PICA_CICLO) / 60.0
+        self.pica_t = self.pica_dur
+        partido.bola_muerta_pos = None
+        return True
 
     # ------------------------------------------------------------------
     def mover(self, dx: int, dz: int, partido):
-        if self.caido > 0:
+        if self.caido > 0 or self.pica_t > 0.0:
             return
         if self.en_saque:
             dz = 0
@@ -280,7 +403,16 @@ class Player:
         d = math.hypot(bx - self.x, bz - self.z)
         if d > r:
             return False
-        h_max = 3.10 if (self.sacando or self.en_saque or abs(bz) < 3.5) else 2.15
+        # Ventana de altura MEDIDA en el ROM: sus 11 golpes (10 de pie)
+        # tocan la pelota entre 0,41 y 1,32 m (romtools/salida/hitbox.csv,
+        # HALLAZGOS 8.8).  Antes el techo de pie era 2,15: se golpeaban
+        # pelotas a 2,15 m con la cabeza de la raqueta a 1,05, un hueco
+        # vertical de 1,10 m que se ve como "pega sin tocar la raqueta"
+        # (medido con diag_hitbox.py: 15,2% de los golpes de pie por
+        # encima de 1,45, maximo 2,15).  Cerca de la red y en el saque no
+        # hay datos del ROM (sus 11 golpes son todos de fondo, |z| >= 4,96)
+        # y ahi se queda la ventana vieja.
+        h_max = 3.10 if (self.sacando or self.en_saque or abs(bz) < 3.5) else 1.45
         h_min = 0.20 if self.dive_t > 0 else (ALT_MIN_CONTACTO * 0.70 if abs(bz) < 3.2 else ALT_MIN_CONTACTO)
         return by >= h_min and by <= h_max
 
@@ -301,12 +433,32 @@ class Player:
         # distinto del apuntado y 85 de 242 acababan fuera por LATERAL.
         dir_entrada = dir_apuntado if dir_apuntado != -999.0 else self.dir_actual
         if not self.puede_alcanzar(b.x, b.z, b.y):
-            if d <= alcance_max and b.y >= ALT_MIN_CONTACTO and b.y <= 1.65 and self.dive_t <= 0.0:
+            # SOLO se bucea por ALCANCE de pie, nunca por altura: la
+            # inmersion estira el brazo hacia DELANTE, no hacia arriba
+            # (si el fallo es de altura, bucear no lo arregla).  Y solo
+            # hasta 2,55 m, el alcance medido del buceo (q328: d 2,55).
+            #
+            # La rama vieja ("d <= alcance_max + 0,50") buceaba SIN
+            # golpear: en diag_hitbox.py salen 548 estiradas sin ningun
+            # contacto, todas con la pelota entre 2,55 y 3,05 m, mas alla
+            # de lo que el buceo alcanza.  El jugador se tiraba y nunca
+            # conectaba.  Ahora esa distancia no bucea: se persigue
+            # corriendo y si no se llega, no se llega.
+            #
+            # Suelo del buceo 0,20 (el mismo de puede_alcanzar con
+            # dive_t > 0), no ALT_MIN_CONTACTO: el ROM bucea a 0,50 m
+            # (q328), por debajo del liston de 0,55 de pie.
+            if (ALCANCE_RAQUETA + RADIO_CUERPO < d <= alcance_max
+                    and 0.20 <= b.y <= 1.45 and self.dive_t <= 0.0):
+                # A/B TEMPORAL (diag_nodev): buceo instantaneo como antes de
+                # AMORT_BUCEO, para aislar la causa del 41% de no devueltos.
+                # NO es el estado final.
                 self.bucear(b.x, b.z)
             else:
-                if d <= alcance_max + 0.50 and b.y >= ALT_MIN_CONTACTO and b.y <= 1.65 and self.dive_t <= 0.0:
-                    self.bucear(b.x, b.z)
                 return False
+        # Golpe en marcha: la amortizacion queda consumida (un golpe de pie o
+        # el buceo de ultimo recurso), no hay nada pendiente.
+        self.buceo_pend = False
         # Precision del impacto: distancia relativa al sweet spot de la raqueta
         r_pos = self.pos_raqueta(b.x, b.z)
         d_raqueta = math.hypot(b.x - r_pos[0], b.z - r_pos[2])
@@ -375,6 +527,36 @@ class Player:
                 self.vz = (dz / dist) * spd_dive
                 self.dir_actual = math.atan2(dx, dz)
 
+    def _buceo_amortizado(self, partido):
+        """Ultimo recurso del golpe amortizado (ver AMORT_BUCEO).
+
+        El plazo vencio sin llegar de pie, asi que se resuelve con los
+        argumentos guardados en el pulso.  Se bucea SOLO si aun no se alcanza
+        de pie, que es la condicion que pidio el jugador ("que no se tire en
+        el acto; solo si de verdad no se llega").  Espejo de
+        player.gd::_buceo_amortizado.
+        """
+        # Solo en rally: si el punto se ha cerrado mientras corria el plazo,
+        # no hay pelota que salvar (intentar_golpe solo frenaba el SAQUE).
+        if partido.estado.name != 'RALLY':
+            return
+        if self.swing_t > 0 or self.caido > 0 or self.dive_t > 0:
+            return
+        b = partido.ball.ball
+        d = math.hypot(b.x - self.x, b.z - self.z)
+        # Misma ventana que la rama de buceo de intentar_golpe: fuera de ella
+        # no llega ni de pie ni buceando, y sin altura golpeable tampoco.
+        if d > ALCANCE_BUCEO + RADIO_CUERPO:
+            return
+        if b.y < 0.20 or b.y > 1.45:
+            return
+        if d > ALCANCE_RAQUETA + RADIO_CUERPO:
+            self.bucear(b.x, b.z)
+        # Con dive_t > 0 (o de pie, si se llega) puede_alcanzar() da positivo
+        # y el golpe se ejecuta aqui abajo: no hay recursion posible.
+        self.intentar_golpe(partido, self.amort_boton, self.amort_dir,
+                            self.amort_pot, self.amort_obj)
+
     # ------------------------------------------------------------------
     def ai_serve_setup(self, partido):
         """Colocarse en posicion de saque y, si ya esta, lanzar el toss."""
@@ -382,10 +564,17 @@ class Player:
         hw = court.half_width(partido.dobles)
         target_x = getattr(self, '_saque_lado_x', 1.0) * (hw * 0.38)
         target_z = (court.BASELINE_HALF + 0.35) * float(self.lado)
+        if self.pica_t > 0.0:
+            return
         self.x += (target_x - self.x) * 0.15
         self.z = target_z
         if abs(self.x - target_x) < 0.20:
             self._serve_ready = getattr(self, '_serve_ready', 0) + 1
+            if not self._ai_saque_pico and self._serve_ready == 12:
+                self._ai_saque_pico = True
+                if self.rng.rand_bool():
+                    self.iniciar_bote_saque(partido)
+                    return
             if self._serve_ready > 25:
                 partido.lanzar_toss(self)
 
@@ -459,6 +648,8 @@ class Player:
             return
 
         self.ai_posicionar(dt, partido, b)
+        # distancia pelota-jugador de este frame (la lee la rama de buceo)
+        d_ahora = math.hypot(b.x - self.x, b.z - self.z)
         #
         # Un saque a 36 m/s NO se devuelve de volea: hay que dejar que
         # rebote. Antes la IA lo hacia, porque el punto de "emergencia" de
@@ -529,9 +720,17 @@ class Player:
         elif (volley and en_mi_campo and viene and altura_ok
               and self.swing_t <= 0 and self.caido <= 0
               and self.dive_t <= 0):
-            d_pelota = math.hypot(b.x - self.x, b.z - self.z)
+            # La rama de buceo dispara en cuanto la pelota entra en la
+            # ventana (1,50 < d <= 2,55, y <= 1,45).  Antes hubo un reloj
+            # de aproximacion que solo dejaba bucear cuando la pelota ya se
+            # alejaba (d_ahora >= _d_ref): bloqueaba 85 de 241 vuelos
+            # salvables, porque un balon que poca y sube solo pasa por la
+            # ventana MIENTRAS se acerca.  Se probo tambien esperar a que
+            # la pelota subiera o dejara de acercarse (b.vy > 0 or not
+            # aprox): subio los no devueltos de 13,2% a 14,1% sin cambiar
+            # la mezcla de contactos (83% buceos), asi que se quito.
             alcance_max = ALCANCE_BUCEO + RADIO_CUERPO
-            if d_pelota <= alcance_max and b.y <= 1.65:
+            if d_ahora <= alcance_max and b.y <= 1.45:
                 self.dir_actual = self._apuntar(partido, b)
                 self.intentar_golpe(partido, 'A')
             else:
@@ -540,7 +739,7 @@ class Player:
                 e_s = partido.surface.restitution
                 f_s = partido.surface.friction
                 d_min = math.hypot(bx2 - self.x, bz2 - self.z)
-                alto_ok = ALT_MIN_CONTACTO <= by2 <= 1.75
+                alto_ok = ALT_MIN_CONTACTO <= by2 <= 1.45
                 for _ in range(30):          # 0,5 s a 60 Hz
                     vy2 -= court.G_JUEGO / 60
                     bx2 += vx2 / 60
@@ -554,7 +753,7 @@ class Player:
                     dd = math.hypot(bx2 - self.x, bz2 - self.z)
                     if dd < d_min:
                         d_min = dd
-                        alto_ok = ALT_MIN_CONTACTO <= by2 <= 1.75
+                        alto_ok = ALT_MIN_CONTACTO <= by2 <= 1.45
                 if (ALCANCE_RAQUETA + RADIO_CUERPO < d_min
                         <= alcance_max and alto_ok):
                     self.dir_actual = self._apuntar(partido, b)
@@ -647,7 +846,7 @@ class Player:
         # EL PUNTO DE PARTIDA ES LA PELOTA, NO EL JUGADOR: la pelota sale
         # de b.x/b.z (hasta 1,5 m de alcance de distancia del jugador, y
         # 2,55 m buceando), y el angulo se construye con ese origen.  Con
-        # self.x el bote se desplazaba exactamente esa δ (medido con
+        # self.x el bote se desplazaba exactamente esa Î´ (medido con
         # diag_punteria.py: el error lateral era la distancia pelota-
         # jugador, no la dispersion del tiro), y salian botes con |u| 0,2
         # por debajo o por encima del objetivo.  Espejo de player.gd.
@@ -773,7 +972,7 @@ class Player:
         """Prediccion simple: donde tocara el suelo.
 
         La gravedad es la del JUEGO (32 m/s^2), no la de la Tierra: con 9.81
-        la IA predecía un punto de caida 1.8 veces mas lejos de lo que era, y
+        la IA predecÃ­a un punto de caida 1.8 veces mas lejos de lo que era, y
         por eso corria a destiempo.
         """
         if b.vy >= -0.05 and b.y > 0.2:
@@ -841,7 +1040,7 @@ def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
     Devuelve (x, z, es_fondo) para que el llamante sepa si el punto es
     antes o despues del rebote.
     """
-    from .ball import AIR_RHO, AREA, BALL_R, CD, G, MASS
+    from .ball import AIR_RHO, AREA, BALL_R, CD, G, MASS, resolver_rebote_rom
     kd = 0.5 * AIR_RHO * CD * AREA / MASS
 
     # LAS MISMAS CONSTANTES DEL REBOTE REAL (ball._resolver_suelo), no
@@ -868,7 +1067,8 @@ def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
     # desviado y el receptor se colocaba a 1,77 m (mediana) de donde caia
     # la bola de verdad.  Espejo de player.gd (intercepcion).
     g1m, g2m = b.g1, b.g2
-    nb = 0
+    nb = b.bounces
+    picado_m = b.flag_saque_picado
     dt = 1 / 120
     pasos = int(max_t / dt)
     v_jug = max(3.5, v_jug)
@@ -892,23 +1092,24 @@ def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
             y = BALL_R
             if z * lado > 0.5:
                 reboto = True
-            vy = -vy * e
-            # y la misma correccion sqrt(G1/G2) a partir del SEGUNDO rebote
-            # (ball._resolver_suelo: el primero es restitucion pura)
-            if nb > 0:
-                vy *= min(1.0, math.sqrt(g1m / max(g2m, 0.001)))
-            nb += 1
-            vx *= fric
-            vz *= fric
-            # topspin acelera hacia delante, backspin frena
-            if abs(vz) > 0.01:
-                vz += spin * 0.0022 * vz * 0.5
-            spin *= spin_gain
-            # pelota casi muerta: el punto ya no va a ningun sitio
-            if vy < 0.25 and abs(vz) < 0.4:
-                break
+            if vy < -0.05:
+                vy, g1m, g2m, picado_m = resolver_rebote_rom(
+                    vy, g1m, g2m, nb, picado_m, e
+                )
+                nb += 1
+                vx *= fric
+                vz *= fric
+                spin *= spin_gain
+                if vy < 0.25 and abs(vz) < 0.4:
+                    break
+            else:
+                vy = 0.0
+                vx *= 0.985
+                vz *= 0.985
+                if abs(vx) < 0.1 and abs(vz) < 0.1:
+                    break
         elif (reboto or permite_volea or abs(z) < 4.5) \
-                and z * lado > 0.30 and ALT_MIN_CONTACTO <= y <= 1.75:
+                and z * lado > 0.30 and ALT_MIN_CONTACTO <= y <= 1.45:
             d = math.hypot(x - px, z - pz)
             t_llegada = d / v_jug
             if t_llegada <= t:

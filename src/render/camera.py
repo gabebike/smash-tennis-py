@@ -113,7 +113,7 @@ _Y_NEAR = 205.0            # z = +11.885
 # y=201, o sea entre 1 y 2 px mas ancha de lo real en toda la pista.
 _SEP_A = 181.2             # separacion(y) = _SEP_A + _SEP_B*y
 _SEP_B = 0.2078
-_ANCHO_REAL = 10.97        # m, dobles
+_ANCHO_REAL = 8.23         # m, singles (ancho de la cancha visible)
 
 # --- el centro: NO esta en el centro de la pantalla ---------------------------
 #
@@ -333,7 +333,11 @@ class Camera:
     # en los 2.400.  Con la propia fórmula (X_GANANCIA=1.2): (106-87)*1,2=22,8.
     # Medición: panos.csv, commit f077fba (2026-10-18), camera.gd.
     PAN_X_MIN, PAN_X_MAX = -23.0, 28.0
-    PAN_Y_MIN, PAN_Y_MAX = -31.0, 2.0
+    PAN_Y_MIN, PAN_Y_MAX = -31.0, 42.0
+    # Limites completos del escenario 512x512 en el ROM ($81:9B56..$81:9CF3):
+    # $A2 en [0..256] (pan_x en [-128..+128]), $A6 en [0..287] (pan_y en [-159..+128]).
+    PAN_ESCENA_X_MIN, PAN_ESCENA_X_MAX = -128.0, 128.0
+    PAN_ESCENA_Y_MIN, PAN_ESCENA_Y_MAX = -159.0, 128.0
 
     # POR QUE NO HAY ZONA MUERTA CENTRADA
     # ===================================
@@ -391,11 +395,19 @@ class Camera:
         self.pan_x = max(self.PAN_X_MIN, min(self.PAN_X_MAX, float(dx)))
         self.pan_y = max(self.PAN_Y_MIN, min(self.PAN_Y_MAX, float(dy)))
 
+    def set_pan_escena(self, dx: float, dy: float):
+        """Paneo de escena completo 512x512 (espejo de camera.gd::set_pan_escena)."""
+        self.pan_x = max(self.PAN_ESCENA_X_MIN, min(self.PAN_ESCENA_X_MAX, float(dx)))
+        self.pan_y = max(self.PAN_ESCENA_Y_MIN, min(self.PAN_ESCENA_Y_MAX, float(dy)))
+
     def _pan_px(self) -> tuple[int, int]:
         return (int(round(self.pan_x * self.pan_scale)),
                 int(round(self.pan_y * self.pan_scale)))
 
-    def sigue_pelota(self, bx: float, bz: float):
+    def pan_px(self) -> tuple[int, int]:
+        return self._pan_px()
+
+    def sigue_pelota(self, bx: float, bz: float, permitir_escena: bool = False):
         """Mueve la camara cuando la pelota llega al fondo de pista.
 
         El VERTICAL no es un seguimiento con zona muerta: es un BORDE con
@@ -404,12 +416,17 @@ class Camera:
         El LATERAL si tiene zona muerta, de 87 px, y esta medido frame a frame
         con pan_lista.py.
         """
-        sx, sy, _e = self.proyectar(bx, bz)
+        sx, sy, e = self.proyectar(bx, bz)
+        en_escena = bool(permitir_escena) and (abs(bx) > 6.2 or bz < -12.8 or bz > 13.5)
+        if en_escena:
+            sx = self.cx + bx * e
 
         # vertical: por el borde de PROFUNDIDAD, para que el disparador sea el
         # mismo con cualquier tamano de ventana
         if bz > self.Z_BORDE:
             objetivo_y = -self.Y_GANANCIA * (bz - self.Z_BORDE)
+        elif bz < -self.Z_BORDE:
+            objetivo_y = self.Y_GANANCIA * (-self.Z_BORDE - bz)
         else:
             objetivo_y = 0.0
 
@@ -428,7 +445,15 @@ class Camera:
 
         self.pan_x += (objetivo_x - self.pan_x) * self.SUAV
         self.pan_y += (objetivo_y - self.pan_y) * self.SUAV
-        self.set_pan(self.pan_x, self.pan_y)
+        if en_escena:
+            self.set_pan_escena(self.pan_x, self.pan_y)
+        else:
+            px_min = self.PAN_ESCENA_X_MIN if (permitir_escena and self.pan_x < self.PAN_X_MIN) else self.PAN_X_MIN
+            px_max = self.PAN_ESCENA_X_MAX if (permitir_escena and self.pan_x > self.PAN_X_MAX) else self.PAN_X_MAX
+            py_min = self.PAN_ESCENA_Y_MIN if (permitir_escena and self.pan_y < self.PAN_Y_MIN) else self.PAN_Y_MIN
+            py_max = self.PAN_ESCENA_Y_MAX if (permitir_escena and self.pan_y > self.PAN_Y_MAX) else self.PAN_Y_MAX
+            self.pan_x = max(px_min, min(px_max, float(self.pan_x)))
+            self.pan_y = max(py_min, min(py_max, float(self.pan_y)))
         return self.pan_x, self.pan_y
 
     # ------------------------------------------------------------------
@@ -457,7 +482,7 @@ class Camera:
         """Fila en la ventana para la profundidad z (z=0 en la red)."""
         y_ref = y_suelo_original(z)
         t = (y_ref - _Y_FAR) / (_Y_NEAR - _Y_FAR)
-        t = max(-0.25, min(1.35, t))
+        t = max(-0.95, min(2.10, t))
         _px, py = self._pan_px()
         return int(self.y_far + (self.y_near - self.y_far) * t) + py
 
@@ -466,7 +491,7 @@ class Camera:
         _px, py = self._pan_px()
         y = y - py
         t = (y - self.y_far) / max(1, self.y_near - self.y_far)
-        t = max(-0.25, min(1.35, t))
+        t = max(-0.95, min(2.10, t))
         y_ref = _Y_FAR + t * (_Y_NEAR - _Y_FAR)
         return z_de_y_original(y_ref)
 

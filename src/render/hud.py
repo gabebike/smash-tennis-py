@@ -58,6 +58,21 @@ class HUD:
                 pygame.draw.rect(screen, (255, 90, 80), box, 2)
                 screen.blit(s, (W // 2 - w // 2, 88))
 
+        if getattr(p, 'turnos_cambio', 0) > 0:
+            if not hasattr(self, '_prev_cambio'):
+                self._prev_cambio = 0
+                self._t_cambio = -999.0
+            if p.turnos_cambio != self._prev_cambio:
+                self._prev_cambio = p.turnos_cambio
+                self._t_cambio = self.t
+            if self.t - self._t_cambio < 1.8:
+                s = f.render("CHANGE COURT", True, (255, 255, 255))
+                w = s.get_width()
+                box = pygame.Rect(W // 2 - w // 2 - 12, 100, w + 24, 26)
+                pygame.draw.rect(screen, (20, 20, 24), box)
+                pygame.draw.rect(screen, (255, 90, 80), box, 2)
+                screen.blit(s, (W // 2 - w // 2, 104))
+
         # estado del saque: 4 pasos del manual
         # Va en UNA sola linea, con la info de debug y la del ultimo golpe,
         # porque antes se solapaban las tres en el borde inferior y se

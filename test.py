@@ -160,7 +160,7 @@ for j in p.jugadores:
     j.humano = False
 p.preparar_saque()
 hist = []
-frames = 3600
+frames = 4500
 for i in range(frames):
     p.update(1 / 60)
     e = str(p.estado)
@@ -240,7 +240,9 @@ check('si llega a 1,45 m de pie', j.puede_alcanzar(j.x + 1.45, j.z, 1.0))
 # Commit f077fba (2026-10-18) actualizó camera.gd; camera.py igualado ahora.
 check('PAN_X de -23 a +28 px', (CAM.PAN_X_MIN, CAM.PAN_X_MAX) == (-23.0, 28.0),
       f'{CAM.PAN_X_MIN}..{CAM.PAN_X_MAX}')
-check('PAN_Y de -31 a +2 px', (CAM.PAN_Y_MIN, CAM.PAN_Y_MAX) == (-31.0, 2.0),
+# PAN_Y medido en panos.csv (2.400 frames de m7probe): racha t1720..t1850
+# llega a +41..+42 (seguimiento de punto hacia arriba) y banda alta (-42..-1).
+check('PAN_Y de -31 a +42 px', (CAM.PAN_Y_MIN, CAM.PAN_Y_MAX) == (-31.0, 42.0),
       f'{CAM.PAN_Y_MIN}..{CAM.PAN_Y_MAX}')
 check('X_BORDE = 0,719', CAM.X_BORDE == 0.719, f'{CAM.X_BORDE}')
 check('X_GANANCIA = 1,2', CAM.X_GANANCIA == 1.2, f'{CAM.X_GANANCIA}')

@@ -154,18 +154,23 @@ class Referee:
 
         # --- linea de fondo
         if abs(rebote_z) > BASELINE_HALF:
+            if abs(rebote_z) - BASELINE_HALF < 0.15:
+                return Call.LINE_OUT
             return Call.OUT_VANISH if abs(rebote_z) > BASELINE_HALF + 2.5 \
                 else Call.OUT_D
 
         # --- laterales
         if abs(rebote_x) > hw:
+            if abs(rebote_x) - hw < 0.15:
+                return Call.LINE_OUT
             if abs(rebote_x) > hw + 1.2:
                 return Call.WALL_LEFT if rebote_x < 0 else Call.WALL_RIGHT
             return Call.ROLL_LEFT if rebote_x < 0 else Call.ROLL_RIGHT
 
-        # --- dentro, pero linea que toca
+        # --- dentro, pero linea que toca: valida, bola en juego
         if self._en_linea(rebote_x, rebote_z, hw):
-            return Call.LINE_OUT
+            self.announce(Call.LINE_IN)
+            return None
 
         # --- bola viva dentro
         if velocidad < 0.6:

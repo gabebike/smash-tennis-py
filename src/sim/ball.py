@@ -46,6 +46,26 @@ CD = 0.0               # drag cuadrático: 0.0 en SNES (motor determinista 1:1)
 AREA = math.pi * BALL_R ** 2
 MASS = 0.058
 K_MAG = 0.0             # factor Magnus: 0.0 en SNES (motor determinista 1:1)
+BOUNCE_G_PER_VY = 3.28125  # ROM $81:93B4..$93CC: 60 * 14 / 256 (s^-1)
+PICADO_VY_CAP = 8.53       # ROM $81:939E..$93A9 ($14C2 = 512 subpx/f)
+
+
+def resolver_rebote_rom(vy_in_val: float, g1_cur: float, g2_cur: float,
+                        bounces_cur: int, picado: bool, restitution: float):
+    """Calcula el rebote vertical y la gravedad post-pique segun ROM ($81:937A..$93E3)."""
+    vy_abs = abs(vy_in_val)
+    if bounces_cur == 0:
+        saturado = False
+        picado_out = picado
+        if picado:
+            picado_out = False
+            if vy_abs > PICADO_VY_CAP:
+                vy_abs = PICADO_VY_CAP
+                saturado = True
+        vy_out = vy_abs * restitution
+        g_bounce = max(16.0, BOUNCE_G_PER_VY * vy_out) if saturado else max(g2_cur, BOUNCE_G_PER_VY * vy_out)
+        return vy_out, g_bounce, g_bounce, picado_out
+    return vy_abs * restitution, g1_cur, g2_cur, picado
 
 
 @dataclass
@@ -67,19 +87,27 @@ class Ball:
     touched_net: bool = False
     net_tap: int = 0
     in_play: bool = False
+    court_key: str = ''
+    terrain_mode: int = 0
+    terrain_timer: int = 0
+    wall_cd: float = 0.0
+    cliff_ledge_cd: float = 0.0
+    terrain_event_pos: tuple[float, float, float] | None = None
 
     def speed(self) -> float:
         return math.sqrt(self.vx * self.vx + self.vy * self.vy + self.vz * self.vz)
 
     def reset(self):
-        self.__init__()
+        ck = self.court_key
+        self.__init__(court_key=ck)
 
 
 class BallSim:
-    def __init__(self, surface: Surface | None = None, fixed_dt: float = 1 / 60.0):
-        self.ball = Ball()
+    def __init__(self, surface: Surface | None = None, fixed_dt: float = 1 / 60.0,
+                 court_key: str = ''):
         self.surface = surface or SURFACES['hard']
         self.fixed_dt = fixed_dt
+        self.ball = Ball(court_key=court_key)
         self.events: list[str] = []
         # subpasos que quedan sin comprobar la red tras chocar con ella
         self._net_skip = 0
@@ -99,10 +127,17 @@ class BallSim:
         b.touched_net = False
         b.net_tap = 0
         b.in_play = True
+        b.terrain_mode = 0
+        b.terrain_timer = 0
+        b.wall_cd = 0.0
+        b.cliff_ledge_cd = 0.0
+        b.terrain_event_pos = None
 
     # ------------------------------------------------------------------
     def step(self, dt: float | None = None, net_check=True):
         dt = dt or self.fixed_dt
+        if self.ball.terrain_mode in (2, 6):
+            self.ball.terrain_timer += 1
         # subdivisión adaptativa
         v = self.ball.speed()
         n = max(1, min(8, int(abs(v) * dt / self.max_step) + 1))
@@ -117,6 +152,48 @@ class BallSim:
             return
         if self._net_skip > 0:
             self._net_skip -= 1
+        if b.wall_cd > 0.0:
+            b.wall_cd = max(0.0, b.wall_cd - dt)
+        if b.cliff_ledge_cd > 0.0:
+            b.cliff_ledge_cd = max(0.0, b.cliff_ledge_cd - dt)
+        if b.terrain_mode == 6:
+            drag_w = math.pow(230.0 / 256.0, dt * 60.0)
+            b.vx *= drag_w
+            b.vz *= drag_w
+            b.vy = 0.0
+            b.x += b.vx * dt
+            b.z += b.vz * dt
+            b.y = BALL_R
+            if abs(b.vx) < 0.35 and abs(b.vz) < 0.35:
+                b.vx = 0.0
+                b.vz = 0.0
+                b.alive = False
+                self.events.append('dead')
+            return
+
+        # En rodadura sobre el suelo tras el 2do pique, no aplicar gravedad hacia abajo
+        # ni provocar micro-rebotes de subpaso: desaceleracion continua por rodadura.
+        if (b.terrain_mode not in (12, 14)
+                and b.bounces >= 2 and b.y <= BALL_R + 1e-6 and abs(b.vy) <= 1e-6):
+            pz_r = b.z
+            f_roll = math.pow(0.95, dt * 60.0)
+            b.vx *= f_roll
+            b.vz *= f_roll
+            b.x += b.vx * dt
+            b.z += b.vz * dt
+            b.y = BALL_R
+            if net_check and self._net_skip <= 0 and self._cruza_red(b, pz_r, BALL_R):
+                self._resolver_red(b)
+            self._resolver_terreno(b, dt)
+            if not b.alive:
+                return
+            if b.terrain_mode not in (12, 14) and abs(b.vx) < 0.25 and abs(b.vz) < 0.25:
+                b.vx = 0.0
+                b.vz = 0.0
+                b.alive = False
+                self.events.append('dead')
+            return
+
         s = self.surface
 
         # --- gravedad por tramos de la ROM (§26.3 de HALLAZGOS.md)
@@ -161,9 +238,101 @@ class BallSim:
         if net_check and self._net_skip <= 0 and self._cruza_red(b, pz, py):
             self._resolver_red(b)
 
+        # --- limites y accidentes de pista ($7E:9000)
+        self._resolver_terreno(b, dt)
+
         # --- suelo
-        if b.y <= BALL_R:
-            self._resolver_suelo(b)
+        if b.terrain_mode not in (2, 6, 12, 14):
+            if b.y <= BALL_R:
+                self._resolver_suelo(b)
+
+    # ------------------------------------------------------------------
+    def _resolver_terreno(self, b: Ball, dt: float):
+        if not b.court_key or not b.alive:
+            return
+        from .court import mundo_512_desde_xzy, terreno_en_512
+        wx, wy, scr_wy, k_v = mundo_512_desde_xzy(b.x, max(0.0, b.y - BALL_R), b.z)
+        if b.terrain_mode in (12, 14):
+            scr_wy = wy - (b.y - BALL_R) * k_v
+            tid = terreno_en_512(b.court_key, wx, wy)
+            if tid in (0x18, 0x19) and b.cliff_ledge_cd <= 0.0 and b.vy < 0.0:
+                y_px = (b.y - BALL_R) * k_v
+                if (tid == 0x18 and y_px <= 0.0) or (tid == 0x19 and y_px < -8.0):
+                    b.vy = -b.vy
+                    b.cliff_ledge_cd = 0.06
+                    self.events.append('rock_ledge')
+            if b.y < -18.0 or scr_wy > 535.0 or wx < -32.0 or wx > 544.0:
+                b.alive = False
+                self.events.append('dead')
+            return
+
+        tid = terreno_en_512(b.court_key, wx, wy)
+        on_ground = b.y <= BALL_R + 0.06
+        at_floor = b.y <= BALL_R + 1e-6
+        if tid == 0x0A and at_floor:
+            b.vx = 0.0
+            b.vy = 0.0
+            b.vz = 0.0
+            b.y = BALL_R
+            b.terrain_mode = 2
+            b.terrain_timer = 0
+            b.terrain_event_pos = (b.x, b.y, b.z)
+            b.bounces += 1
+            b.alive = False
+            self.events.append('pond_splash')
+            return
+        if tid == 0x0B:
+            if b.terrain_mode == 0:
+                b.terrain_mode = 4
+                self.events.append('vanish')
+            return
+        if tid in (0x0C, 0x0D, 0x0E, 0x0F) or (tid in (0x12, 0x13, 0x14, 0x15) and on_ground):
+            wdir = tid - 6 if tid >= 0x12 else tid
+            if b.wall_cd <= 0.0:
+                hit_ev = ''
+                if wdir == 0x0C and b.vx > 0.0:
+                    b.vx = -b.vx * 0.5
+                    b.vz *= 0.5
+                    hit_ev = 'wall_right'
+                elif wdir == 0x0E and b.vx < 0.0:
+                    b.vx = -b.vx * 0.5
+                    b.vz *= 0.5
+                    hit_ev = 'wall_left'
+                elif wdir == 0x0D and b.vz > 0.0:
+                    b.vz = -b.vz * 0.5
+                    b.vx *= 0.5
+                    hit_ev = 'wall_down'
+                elif wdir == 0x0F and b.vz < 0.0:
+                    b.vz = -b.vz * 0.5
+                    b.vx *= 0.5
+                    hit_ev = 'wall_up'
+                if hit_ev:
+                    b.wall_cd = 0.04
+                    b.x += b.vx * dt
+                    b.z += b.vz * dt
+                    self.events.append(hit_ev)
+            return
+        if tid == 0x10 and at_floor:
+            if b.terrain_mode != 6:
+                b.terrain_mode = 6
+                b.terrain_timer = 0
+                b.terrain_event_pos = (b.x, b.y, b.z)
+                b.vy = 0.0
+                b.y = BALL_R
+                b.bounces += 1
+                self.events.append('sea_splash')
+            return
+        if tid == 0x16 and at_floor and b.terrain_mode == 0:
+            b.terrain_mode = 12
+            b.terrain_timer = 0
+            b.bounces += 1
+            self.events.append('cliff_fall')
+            return
+        if tid == 0x17 and at_floor and b.terrain_mode == 0:
+            b.terrain_mode = 14
+            b.terrain_timer = 0
+            b.bounces += 1
+            self.events.append('cliff_fall')
 
     # ------------------------------------------------------------------
     def _cruza_red(self, b: Ball, pz: float, py: float) -> bool:
@@ -219,41 +388,24 @@ class BallSim:
     def _resolver_suelo(self, b: Ball):
         s = self.surface
         b.y = BALL_R
-        if b.vy < -0.05:
-            # rebote
-            e = s.restitution
-            # conversion spin -> velocidad tangencial en el rebote
-            spin_impulso = b.spin * 0.0022
-            # UN REBOTE NO PUEDE GANAR ENERGIA
-            # ================================
-            # Cada golpe trae DOS gravedades de la ROM (G1 subiendo, G2 bajando).
-            # Cuando G2 > G1 el pico del rebote crece: la salida se lanza con G1
-            # (mas floja) y el impacto llega con G2 (mas fuerte), asi que
-            # h' = h * e^2 * G2/G1. Medido en la sonda de rebotes (tools/
-            # sonda_rebote.gd) con los golpes 9, 10 y 15 (G1/G2 = 3/56, 2/52 y
-            # 5/52): 0.812 -> 0.860 -> 1.089 -> 1.389 m, o sea la pelota pica
-            # cada vez mas alto y ya no muere.
-            #
-            # La correccion sqrt(G1/G2) deja el pico en e^2 (0.446) sin tocar la
-            # forma subida/bajada de la ROM, y vale 1 cuando G1 >= G2 (los otros
-            # 21 golpes y el saque medido en WRAM, G1=41 / G2=19, no cambian).
-            #
-            # SOLO A PARTIR DEL SEGUNDO REBOTE: el primero es el que la ROM mide
-            # (restitucion pura) y es el que decide si el punto sigue vivo; el
-            # corrector solo tiene que impedir que la serie se desboque.
-            correccion = 1.0
-            if b.bounces > 0:
-                correccion = min(1.0, math.sqrt(b.g1 / max(b.g2, 0.001)))
-            b.vy = -b.vy * e * correccion
-            # friccion tangencial
+        micro_lim = max(1.0, 0.03 * b.g1) if b.bounces >= 2 else 0.05
+        if b.vy < -micro_lim:
+            vy_out, g1_new, g2_new, pic_new = resolver_rebote_rom(
+                b.vy, b.g1, b.g2, b.bounces, b.flag_saque_picado, s.restitution
+            )
+            b.vy = vy_out
+            b.g1 = g1_new
+            b.g2 = g2_new
+            b.flag_saque_picado = pic_new
+            # ROM $81:93E5..$940D: friccion tangencial pura por superficie
             b.vx *= s.friction
             b.vz *= s.friction
-            # topspin acelera hacia delante, backspin frena
-            b.vz += spin_impulso * b.vz * 0.5 if abs(b.vz) > 0.01 else 0.0
             b.bounces += 1
             b.last_bounce_side = b.z
             b.spin *= s.spin_gain
             self.events.append(f'bounce_{b.bounces}')
+            if b.bounces >= 2 and b.vy < max(0.65, 0.025 * b.g1):
+                b.vy = 0.0
             if b.vy < 0.25 and abs(b.vz) < 0.4:
                 # casi muerta
                 b.vy = 0.0
@@ -262,8 +414,6 @@ class BallSim:
                     self.events.append('dead')
         else:
             b.vy = 0.0
-            b.vx *= 0.985
-            b.vz *= 0.985
             self.events.append('roll')
 
     # ------------------------------------------------------------------
