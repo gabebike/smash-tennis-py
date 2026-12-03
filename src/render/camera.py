@@ -185,6 +185,10 @@ class Camera:
         # como se han medido.
         self.pan_x = 0.0
         self.pan_y = 0.0
+        self._arranque_i = 0
+        self._arranque_activo = False
+        self._arranque_completo = False
+        self.arranque_activo = True
         self.w = w
         self.h = h
         self.margen_sup = margen_sup
@@ -339,6 +343,69 @@ class Camera:
     PAN_ESCENA_X_MIN, PAN_ESCENA_X_MAX = -128.0, 128.0
     PAN_ESCENA_Y_MIN, PAN_ESCENA_Y_MAX = -159.0, 128.0
 
+    # Tabla de paneo del arranque de noche (frames 76..209, espejo de camera.gd)
+    _PANEO_ARRANQUE_X = (
+        -61, -63, -62, -61, -60, -59, -58, -57, -56, -55, -54, -53, -52, -51, -50,
+        -49, -48, -47, -46, -45, -44, -43, -42, -41, -40, -39, -38, -37, -36, -35,
+        -34, -33, -32, -31, -31, -30, -30, -29, -29, -28, -27, -27, -26, -26, -25,
+        -25, -24, -24, -23, -23, -23, -22, -22, -21, -21, -20, -20, -20, -19, -19,
+        -19, -18, -18, -18, -18, -17, -17, -17, -17, -16, -16, -16, -15, -15, -15,
+        -15, -14, -14, -14, -14, -13, -13, -13, -13, -12, -12, -12, -11, -11, -11,
+        -11, -10, -10, -10, -10, -9, -9, -9, -9, -8, -8, -8, -7, -7, -7, -7, -6, -6,
+        -6, -6, -5, -5, -5, -5, -4, -4, -4, -4, -3, -3, -3, -2, -2, -2, -2, -1, -1,
+        -1, -1, 0, 0, 0, 0, 1,
+    )
+    _PANEO_ARRANQUE_Y = (
+        42, 41, 40, 39, 38, 37, 36, 35, 35, 34, 33, 32, 31, 31, 30, 29, 28, 28, 27,
+        26, 25, 25, 24, 23, 22, 21, 21, 20, 19, 18, 18, 17, 16, 16, 15, 15, 14, 13,
+        13, 12, 11, 11, 10, 9, 9, 8, 8, 7, 7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1,
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    )
+
+    # Paneo inicial completo de la cancha 512x512 (espejo de camera.gd)
+    _PANEO_ARRANQUE_512_X = (
+        128, 123, 118, 113, 108, 103, 98, 93, 88, 83, 78, 73, 68, 63, 58, 53, 48,
+        43, 38, 33, 28, 23, 18, 13, 8, 3, -2, -7, -12, -17, -22, -27, -32, -37,
+        -42, -47, -52, -57, -62, -67, -72, -77, -82, -87, -92, -97, -102, -107,
+        -112, -117, -122, -127,
+        -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+        -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+        -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+        -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+        -127, -127, -127, -127, -127, -127, -127, -127, -127, -127,
+        -122, -117, -112, -107, -102, -97, -92, -87, -82, -77, -72, -67, -62,
+        -57, -52, -47, -42, -37, -32, -27, -22, -17, -12, -7, -2, 3, 8, 13, 18,
+        23, 28, 33, 38, 43, 48, 53, 58, 63, 68, 73, 78, 83, 88, 93, 98, 103, 108,
+        113, 118, 123, 128,
+        128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+        128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+        128, 128,
+        123, 118, 113, 108, 103, 98, 93, 88, 83, 78, 73, 68, 63, 58, 53, 48, 43,
+        38, 33, 28, 23, 18, 14, 10, 7, 5, 3, 2, 1, 0,
+    )
+    _PANEO_ARRANQUE_512_Y = (
+        128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+        128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+        128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+        128, 128, 128, 128, 128, 128, 128,
+        123, 118, 113, 108, 103, 98, 93, 88, 83, 78, 73, 68, 63, 58, 53, 48, 43,
+        38, 33, 28, 23, 18, 13, 8, 3, -2, -7, -12, -17, -22, -27, -32, -37, -42,
+        -47, -52, -57, -62, -67, -72, -77, -82, -87, -92, -97, -102, -107, -112,
+        -117, -122, -127, -132, -137, -142, -147, -152, -157, -159,
+        -159, -159, -159, -159, -159, -159, -159, -159, -159, -159, -159, -159,
+        -159, -159, -159, -159, -159, -159, -159, -159, -159, -159, -159, -159,
+        -159, -159, -159, -159, -159, -159, -159, -159, -159, -159, -159, -159,
+        -159, -159, -159, -159, -159, -159, -159, -159, -159, -159, -159, -159,
+        -159, -159, -159,
+        -154, -149, -144, -139, -134, -129, -124, -119, -114, -109, -104, -99, -94,
+        -89, -84, -79, -74, -69, -64, -59, -54, -49, -44, -39, -34, -29, -24, -19,
+        -14, -9, -4, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0,
+    )
+
     # POR QUE NO HAY ZONA MUERTA CENTRADA
     # ===================================
     # Lo primero que intente fue una zona muerta alrededor del centro de la
@@ -399,6 +466,42 @@ class Camera:
         """Paneo de escena completo 512x512 (espejo de camera.gd::set_pan_escena)."""
         self.pan_x = max(self.PAN_ESCENA_X_MIN, min(self.PAN_ESCENA_X_MAX, float(dx)))
         self.pan_y = max(self.PAN_ESCENA_Y_MIN, min(self.PAN_ESCENA_Y_MAX, float(dy)))
+
+    def paneo_arranque(self, completo: bool = False) -> None:
+        self._arranque_i = 0
+        self._arranque_completo = bool(completo)
+        self._arranque_activo = bool(self.arranque_activo)
+        if self._arranque_activo:
+            tx = self._PANEO_ARRANQUE_512_X if self._arranque_completo else self._PANEO_ARRANQUE_X
+            ty = self._PANEO_ARRANQUE_512_Y if self._arranque_completo else self._PANEO_ARRANQUE_Y
+            self.pan_x = float(tx[0])
+            self.pan_y = float(ty[0])
+        else:
+            self.pan_x = 0.0
+            self.pan_y = 0.0
+            self.set_pan(self.pan_x, self.pan_y)
+
+    def paneo_arranque_paso(self) -> bool:
+        if not self._arranque_activo:
+            return False
+        tx = self._PANEO_ARRANQUE_512_X if self._arranque_completo else self._PANEO_ARRANQUE_X
+        ty = self._PANEO_ARRANQUE_512_Y if self._arranque_completo else self._PANEO_ARRANQUE_Y
+        if self._arranque_i >= len(tx):
+            self._arranque_activo = False
+            self.pan_x = 0.0 if self._arranque_completo else 1.0
+            self.pan_y = 0.0
+            self.set_pan(self.pan_x, self.pan_y)
+            return False
+        self.pan_x = float(tx[self._arranque_i])
+        self.pan_y = float(ty[self._arranque_i])
+        self._arranque_i += 1
+        return True
+
+    def paneo_arranque_activo(self) -> bool:
+        return self._arranque_activo
+
+    def paso_arranque(self) -> int:
+        return self._arranque_i
 
     def _pan_px(self) -> tuple[int, int]:
         return (int(round(self.pan_x * self.pan_scale)),

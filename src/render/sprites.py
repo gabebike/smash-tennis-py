@@ -132,17 +132,29 @@ _EFECTOS_CACHE = {}
 _efectos_activos = []
 _ultimos_golpes_totales = 0
 
-def _cargar_sprite_efecto(nombre: str):
-    if nombre not in _EFECTOS_CACHE:
-        ruta = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'sprites', nombre)
-        if os.path.exists(ruta):
-            try:
-                _EFECTOS_CACHE[nombre] = pygame.image.load(ruta).convert_alpha()
-            except Exception:
-                _EFECTOS_CACHE[nombre] = None
+def _cargar_sprite_efecto(nombre: str, color_override=None):
+    key = (nombre, color_override)
+    if key not in _EFECTOS_CACHE:
+        base = None
+        if (nombre, None) in _EFECTOS_CACHE:
+            base = _EFECTOS_CACHE[(nombre, None)]
         else:
-            _EFECTOS_CACHE[nombre] = None
-    return _EFECTOS_CACHE[nombre]
+            ruta = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'sprites', nombre)
+            if os.path.exists(ruta):
+                try:
+                    base = pygame.image.load(ruta).convert_alpha()
+                except Exception:
+                    base = None
+            _EFECTOS_CACHE[(nombre, None)] = base
+        if base is not None and color_override is not None:
+            recol = base.copy()
+            px = pygame.PixelArray(recol)
+            px.replace(PELOTA_COLOR, color_override)
+            del px
+            _EFECTOS_CACHE[key] = recol
+        else:
+            _EFECTOS_CACHE[key] = base
+    return _EFECTOS_CACHE[key]
 
 def actualizar_efectos(partido):
     global _ultimos_golpes_totales, _efectos_activos
@@ -203,8 +215,8 @@ def dibujar_efectos(screen: pygame.Surface, cam):
 
 
 def dibujar_efecto_terreno(screen: pygame.Surface, cam, nombre: str, frame_idx: int,
-                           sx: float, sy: float, oy_px: float = 0.0):
-    tex = _cargar_sprite_efecto(nombre)
+                           sx: float, sy: float, oy_px: float = 0.0, color_override=None):
+    tex = _cargar_sprite_efecto(nombre, color_override)
     if tex is None:
         return
     tile = tex.subsurface(pygame.Rect(int(frame_idx) * 8, 0, 8, 8))
@@ -290,30 +302,38 @@ def _dibujar_oleaje(screen, cam):
     pal_id = BEACH_WAVE_STEPS[step]
     if _AGUA_IDX_SURF is None:
         p_idx = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'fondos', 'playa_agua_idx.png')
-        if os.path.exists(p_idx):
+        p_bg1 = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'fondos', 'pista_512_playa.png')
+        if os.path.exists(p_idx) and os.path.exists(p_bg1):
             try:
+                import numpy as np
                 raw_img = pygame.image.load(p_idx).convert_alpha()
-                surf8 = pygame.Surface((512, 144), depth=8)
-                for y in range(144):
-                    for x in range(512):
-                        r, _g, _b, a = raw_img.get_at((x, y))
-                        if a > 128 and r > 0:
-                            surf8.set_at((x, y), min(15, max(1, (r + 8) // 17)))
-                        else:
-                            surf8.set_at((x, y), 0)
-                surf8.set_colorkey(0)
-                surf8.set_alpha(128)
-                _AGUA_IDX_SURF = surf8
+                bg1_img = pygame.image.load(p_bg1).convert()
+                idx_rgb = pygame.surfarray.array3d(raw_img).swapaxes(0, 1)[:144, :512, 0]
+                idx_a = pygame.surfarray.array_alpha(raw_img).swapaxes(0, 1)[:144, :512]
+                bg1_rgb = pygame.surfarray.array3d(bg1_img).swapaxes(0, 1)[:144, :512].astype(np.int32)
+                idx_map = np.where(idx_a > 128, np.clip((idx_rgb.astype(np.int32) + 8) // 17, 1, 15), 0)
+                _AGUA_IDX_SURF = (idx_map, bg1_rgb >> 3)
             except Exception:
                 _AGUA_IDX_SURF = None
     if _AGUA_IDX_SURF is not None:
-        if pal_id != _AGUA_PAL_CUR:
-            _AGUA_PAL_CUR = pal_id
-            _AGUA_IDX_SURF.set_palette([(0, 0, 0)] + [tuple(c) for c in BEACH_WAVE_PALS[pal_id]])
+        if pal_id not in _OLA_FRAMES:
+            import numpy as np
+            idx_map, bg1_5 = _AGUA_IDX_SURF
+            pal_arr = np.array([(0, 0, 0)] + list(BEACH_WAVE_PALS[pal_id]), dtype=np.int32)
+            pal_5 = pal_arr[idx_map] >> 3
+            avg5 = (bg1_5 + pal_5) >> 1
+            out8 = ((avg5 << 3) | (avg5 >> 2)).astype(np.uint8)
+            surf = pygame.Surface((512, 144), pygame.SRCALPHA)
+            pxa = pygame.surfarray.pixels3d(surf)
+            aa = pygame.surfarray.pixels_alpha(surf)
+            pxa[:] = out8.swapaxes(0, 1)
+            aa[:] = np.where(idx_map.T > 0, 255, 0).astype(np.uint8)
+            del pxa, aa
+            _OLA_FRAMES[pal_id] = surf
         pan = cam.pan_px() if callable(getattr(cam, 'pan_px', None)) else getattr(cam, 'pan_px', (0, 0))
         ps = float(getattr(cam, 'pan_scale', 1.0)) or 1.0
         gx, gy = pan[0] / ps, pan[1] / ps
-        _blit_256(screen, _AGUA_IDX_SURF, -128.0 + gx, -129.0 + gy)
+        _blit_256(screen, _OLA_FRAMES[pal_id], -128.0 + gx, -129.0 + gy)
 
 
 def _cargar_sprite_gimmick(nombre: str):
@@ -811,6 +831,366 @@ COLORES_DE = {
 }
 
 
+_TRAMADO_SURF = None
+_NOCHE_SCRATCH = None
+_NOCHE_CAM = None
+_POSTE_IZQ_NOCHE = (25, 26, 25, 24, 25, 24, 25, 24, 25, 24, 25, 24, 25, 24)
+_POSTE_DER_NOCHE = (228, 227, 228, 229, 228, 229, 228, 229, 228, 229, 228, 229, 228, 229)
+
+
+def _cargar_tramado_surf():
+    global _TRAMADO_SURF
+    if _TRAMADO_SURF is not None:
+        return _TRAMADO_SURF
+    ruta = os.path.join(os.path.dirname(__file__), '..', '..', 'tramado.bin')
+    if not os.path.exists(ruta):
+        return None
+    with open(ruta, 'rb') as f:
+        data = f.read()
+    if len(data) != 458 * 303:
+        return None
+    surf = pygame.Surface((458, 303), pygame.SRCALPHA)
+    lejos = (66, 82, 99, 255)
+    cerca = (74, 90, 107, 255)
+    pxa = pygame.surfarray.pixels3d(surf)
+    aa = pygame.surfarray.pixels_alpha(surf)
+    import numpy as np
+    arr = np.frombuffer(data, dtype=np.uint8).reshape((303, 458))
+    mask = arr != 0
+    for y_idx in range(303):
+        row_m = mask[y_idx]
+        if not row_m.any():
+            continue
+        col = lejos[:3] if y_idx < 119 else cerca[:3]
+        pxa[row_m, y_idx] = col
+        aa[row_m, y_idx] = 255
+    del pxa, aa
+    _TRAMADO_SURF = surf
+    return _TRAMADO_SURF
+
+
+def _dibujar_red_noche_256(surf: pygame.Surface, px: int, py: int, y_red: int):
+    x0 = 9 + px
+    x1 = 244 + px
+    centro = 128 + px
+    oscuro = (74, 82, 49)
+    claro = (140, 148, 255)
+    teal = (41, 74, 82)
+    cable = (165, 165, 165)
+    borde = (123, 123, 115)
+    ocre = (148, 148, 140)
+    caqui = (123, 115, 99)
+
+    for j in range(14):
+        fila = y_red - 13 + j
+        if fila < 0 or fila >= 224:
+            continue
+        for x in range(max(0, x0), min(256, x1 + 1)):
+            par = (((x - px) + (fila - py)) & 1) == 0
+            claro_aca = par if x >= centro else (not par)
+            surf.set_at((x, fila), claro if claro_aca else oscuro)
+
+    if 0 <= y_red + 1 < 224 and x1 >= x0:
+        pygame.draw.rect(surf, teal, (x0, y_red + 1, x1 - x0 + 1, 1))
+    if 0 <= y_red - 14 < 224 and x1 >= x0:
+        pygame.draw.rect(surf, cable, (x0, y_red - 14, x1 - x0 + 1, 1))
+
+    c = (x0 + x1) // 2
+    for j in range(16):
+        fila = y_red - 14 + j
+        if fila < 0 or fila >= 224:
+            continue
+        if j == 0:
+            pts = ((x0 - 2, ocre), (x0 - 1, caqui), (x1 + 1, caqui), (x1 + 2, ocre))
+        elif j == 15:
+            pts = ((x0 - 2, ocre), (x0 - 1, ocre), (x1 + 1, ocre), (x1 + 2, ocre))
+        else:
+            pts = ((x0 - 2, borde), (x0 - 1, ocre), (x1 + 1, ocre), (x1 + 2, borde))
+        for xx, col in pts:
+            if 0 <= xx < 256:
+                surf.set_at((xx, fila), col)
+
+    for j in range(15):
+        fila = y_red - 13 + j
+        if fila < 0 or fila >= 224:
+            continue
+        punta = (j == 0 or j == 14)
+        col_b = caqui if punta else cable
+        for xx, col in ((x0 + 22, col_b), (x0 + 23, caqui), (x1 - 23, caqui), (x1 - 22, col_b),
+                        (c, col_b), (c + 1, col_b)):
+            if 0 <= xx < 256:
+                surf.set_at((xx, fila), col)
+
+    for dx in (x0 + 24, x0 + 25, c - 2, c - 1, c + 2, c + 3, x1 - 25, x1 - 24):
+        if 0 <= dx < 256:
+            if 0 <= y_red < 224:
+                surf.set_at((dx, y_red), teal)
+            if 0 <= y_red + 1 < 224:
+                surf.set_at((dx, y_red + 1), claro)
+
+    for j in range(14):
+        fila = y_red - 13 + j
+        if fila < 0 or fila >= 224:
+            continue
+        xi = x0 + (_POSTE_IZQ_NOCHE[j] - 9)
+        xd = x1 - (244 - _POSTE_DER_NOCHE[j])
+        if 0 <= xi < 256:
+            surf.set_at((xi, fila), caqui)
+        if 0 <= xd < 256:
+            surf.set_at((xd, fila), caqui)
+
+
+def _dibujar_pista_noche(screen: Surface, cam):
+    """Render procedural 256x224 de la pista noche, espejo exacto de court_view.gd."""
+    global _NOCHE_SCRATCH, _NOCHE_CAM
+    from .camera import Camera
+    if _NOCHE_SCRATCH is None:
+        _NOCHE_SCRATCH = pygame.Surface((256, 224))
+    if _NOCHE_CAM is None:
+        _NOCHE_CAM = Camera(256, 224)
+
+    pan = cam.pan_px() if callable(getattr(cam, 'pan_px', None)) else getattr(cam, 'pan_px', (0, 0))
+    ps = float(getattr(cam, 'pan_scale', 1.0)) or 1.0
+    px = int(round(pan[0] / ps))
+    py = int(round(pan[1] / ps))
+    _NOCHE_CAM.set_pan_escena(px, py)
+
+    s = _NOCHE_SCRATCH
+    corte = 119 + py
+    if corte > 0:
+        s.fill((49, 82, 123), (0, 0, 256, min(224, corte)))
+    if corte < 224:
+        y0_c = max(0, corte)
+        s.fill((57, 90, 132), (0, y0_c, 256, 224 - y0_c))
+
+    tram = _cargar_tramado_surf()
+    if tram is not None:
+        s.blit(tram, (-75 + px, py))
+
+    fondo_n = _cargar_fondo_bg2('fondo_noche.png', True)
+    if fondo_n is not None:
+        for ox in (px - 256, px, px + 256):
+            s.blit(fondo_n, (ox, py))
+
+    banda_alta_n = _cargar_fondo_bg2('banda_alta_noche.png', True)
+    if banda_alta_n is not None:
+        s.blit(banda_alta_n, (px - 128, py - 42))
+
+    muro_n = _cargar_fondo_bg2('muro_noche.png', True)
+    if muro_n is not None:
+        mw = muro_n.get_width()
+        my = 206 + py
+        for ox in (px - mw, px, px + mw):
+            s.blit(muro_n, (ox, my))
+
+    cuna_n = _cargar_fondo_bg2('cuna_noche.png', True)
+    if cuna_n is not None:
+        s.blit(cuna_n, (288 + px, 48 + py))
+
+    cuna_alta_n = _cargar_fondo_bg2('cuna_alta_noche.png', True)
+    if cuna_alta_n is not None:
+        s.blit(cuna_alta_n, (256 + px, py))
+
+    col_lejos = (148, 148, 165)
+    col_cerca = (181, 181, 198)
+    ajuste = {-court.BASELINE_HALF: 1, -court.SERVICE_LINE: 1, court.SERVICE_LINE: 1}
+
+    def _fila_n(z_val: float) -> int:
+        return int(round(_NOCHE_CAM.y_de_z(z_val) - py)) + py + ajuste.get(z_val, 0)
+
+    def _grosor_n(y_val: int) -> int:
+        return 1 if (y_val - py) < 110 else 2
+
+    # Laterales singles + bordes diagonales del plano BG1
+    y0_lat = _fila_n(-court.BASELINE_HALF)
+    y1_lat = _fila_n(court.BASELINE_HALF)
+    hw_s = court.SINGLES_HALF_W
+    cx_pista = _NOCHE_CAM.cx
+    for y in range(y0_lat, y1_lat + 1):
+        e = _NOCHE_CAM.escala_x(_NOCHE_CAM.z_de_y(float(y)))
+        col = col_lejos if y < corte else col_cerca
+        xl = int(round(cx_pista - e * hw_s)) + px
+        xr = int(round(cx_pista + e * hw_s)) + px
+        if 0 <= y < 224:
+            pygame.draw.rect(s, col, (xl, y, 2, 1))
+            pygame.draw.rect(s, col, (xr - 1, y, 2, 1))
+        ym = y - py
+        if 48 <= ym <= 81 and 0 <= y < 224:
+            lx, ln, rx, rn = -1, 0, -1, 0
+            if ym <= 50:
+                lx, ln, rx, rn = 2, 2, 250, 2
+            elif ym <= 56:
+                lx, ln, rx, rn = 1, 2, 251, 2
+            elif ym <= 62:
+                lx, ln, rx, rn = 0, 2, 252, 2
+            elif ym <= 68:
+                lx, ln, rx, rn = 0, 1, 253, 2
+            elif ym <= 69:
+                lx, ln, rx, rn = 0, 1, 253, 1
+            elif ym <= 71:
+                rx, rn = 253, 1
+            elif ym == 72:
+                rx, rn = 254, 1
+            elif ym <= 75:
+                rx, rn = 254, 2
+            else:
+                rx, rn = 255, 1
+            if ln > 0:
+                pygame.draw.rect(s, col, (lx + px, y, ln, 1))
+            elif px > 0 and rx > 0:
+                lx_mundo = 252 - rx
+                if lx_mundo + px + rn > 0 and lx_mundo + px < 256:
+                    pygame.draw.rect(s, col, (lx_mundo + px, y, rn, 1))
+            if rn > 0:
+                pygame.draw.rect(s, col, (rx + px, y, rn, 1))
+
+    # Horizontales (servicio + baselines ancho completo de noche)
+    for zs in (-court.SERVICE_LINE, court.SERVICE_LINE):
+        e = _NOCHE_CAM.escala_x(zs)
+        x0_h = int(round(min(cx_pista + e * hw_s, cx_pista - e * hw_s))) + px
+        x1_h = int(round(max(cx_pista + e * hw_s, cx_pista - e * hw_s))) + px
+        yh = _fila_n(zs)
+        col = col_lejos if yh < corte else col_cerca
+        pygame.draw.rect(s, col, (x0_h, yh, x1_h - x0_h + 1, _grosor_n(yh)))
+
+    y_far_f = _fila_n(-court.BASELINE_HALF)
+    pygame.draw.rect(s, col_lejos, (2 + px, y_far_f, 250, 1))
+    yn = _fila_n(court.BASELINE_HALF)
+    ini_n = max(0, -23 + px)
+    fin_n = min(256, max(0, 277 + px))
+    if fin_n > ini_n:
+        pygame.draw.rect(s, col_cerca, (ini_n, yn, fin_n - ini_n, _grosor_n(yn)))
+
+    # Central
+    cx2 = int(round(cx_pista)) - 1 + px
+    for y in range(y0_lat, y1_lat + 1):
+        ym = y - py
+        if ym <= 49 or (79 <= ym <= 102) or (119 <= ym <= 164) or ym >= 202:
+            if 0 <= y < 224:
+                pygame.draw.rect(s, col_lejos if y < corte else col_cerca, (cx2, y, 2, 1))
+
+    # Red y jueces
+    _dibujar_red_noche_256(s, px, py, _NOCHE_CAM.y_red())
+    ji = _cargar_sprite_juez('juez_izq_noche.png')
+    if ji is not None:
+        s.blit(ji, (-73 + px, py))
+    jd = _cargar_sprite_juez('juez_noche.png')
+    if jd is not None:
+        s.blit(jd, (251 + px, 47 + py))
+
+    sw, sh = screen.get_width(), screen.get_height()
+    if sw == 256 and sh == 224:
+        screen.blit(s, (0, 0))
+    else:
+        screen.blit(pygame.transform.scale(s, (sw, sh)), (0, 0))
+
+
+_NET_FG_CACHE = {}
+_RED_OSC_CABLE = {
+    'dura': ((74, 82, 49), (165, 165, 165)),
+    'tierra': ((74, 82, 49), (165, 165, 165)),
+    'cesped': ((74, 82, 49), (165, 165, 165)),
+    'noche': ((74, 82, 49), (165, 165, 165)),
+    'resort': ((0, 115, 0), (239, 239, 239)),
+    'estadio': ((0, 156, 41), (255, 255, 255)),
+    'templo': ((0, 57, 0), (239, 239, 239)),
+    'playa': ((0, 57, 0), (239, 239, 239)),
+    'montana': ((0, 123, 33), (255, 255, 255)),
+}
+
+
+def _obtener_net_fg(backdrop: str):
+    if backdrop in _NET_FG_CACHE:
+        return _NET_FG_CACHE[backdrop]
+    ruta = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'fondos', f'pista_512_{backdrop}.png')
+    if not os.path.exists(ruta):
+        _NET_FG_CACHE[backdrop] = None
+        return None
+    p_surf = pygame.image.load(ruta).convert_alpha()
+    sub = p_surf.subsurface(pygame.Rect(135, 232, 240, 16)).copy()
+    osc, cab = _RED_OSC_CABLE.get(backdrop, ((74, 82, 49), (165, 165, 165)))
+    fg = pygame.Surface((240, 16), pygame.SRCALPHA)
+    for yy in range(16):
+        for xx in range(240):
+            c = sub.get_at((xx, yy))
+            keep = False
+            if yy == 0 or yy == 15 or xx <= 4 or xx >= 235:
+                keep = True
+            elif (21 <= xx <= 27) or (212 <= xx <= 218) or (117 <= xx <= 122):
+                keep = True
+            else:
+                d_osc = abs(c[0] - osc[0]) + abs(c[1] - osc[1]) + abs(c[2] - osc[2])
+                d_cab = abs(c[0] - cab[0]) + abs(c[1] - cab[1]) + abs(c[2] - cab[2])
+                if d_osc <= 54 or d_cab <= 36:
+                    keep = True
+            if keep:
+                fg.set_at((xx, yy), (c[0], c[1], c[2], 255))
+    _NET_FG_CACHE[backdrop] = fg
+    return fg
+
+
+def _hay_cerca_detras_red(partido) -> bool:
+    if not partido:
+        return False
+    for j in getattr(partido, 'jugadores', []):
+        if -5.5 < j.z < 0.0:
+            return True
+    b_wrap = getattr(partido, 'ball', None)
+    b = getattr(b_wrap, 'ball', b_wrap)
+    if b is not None and getattr(b, 'in_play', False) and -4.0 < b.z < 0.0 and b.y <= 1.5:
+        return True
+    return False
+
+
+def dibujar_red_z0(screen: pygame.Surface, cam, partido):
+    if not _hay_cerca_detras_red(partido):
+        return
+    backdrop = partido.court_def['backdrop']
+    pan = cam.pan_px() if callable(getattr(cam, 'pan_px', None)) else getattr(cam, 'pan_px', (0, 0))
+    ps = float(getattr(cam, 'pan_scale', 1.0)) or 1.0
+    gx, gy = int(round(pan[0] / ps)), int(round(pan[1] / ps))
+    y_red_ref = int(round(cam.y_red() / ps)) if ps != 1.0 else int(cam.y_red())
+    if backdrop == 'noche':
+        s = pygame.Surface((256, 20), pygame.SRCALPHA)
+        x0 = 9 + gx
+        x1 = 244 + gx
+        centro = 128 + gx
+        osc = (74, 82, 49, 255)
+        cab = (165, 165, 165, 255)
+        teal = (41, 74, 82, 255)
+        caqui = (123, 115, 99, 255)
+        borde = (123, 123, 115, 255)
+        ocre = (148, 148, 140, 255)
+        for j in range(14):
+            fila = 1 + j
+            for x in range(max(0, x0), min(256, x1 + 1)):
+                par = (((x - gx) + (y_red_ref - 13 + j - gy)) & 1) == 0
+                claro_aca = par if x >= centro else (not par)
+                if not claro_aca:
+                    s.set_at((x, fila), osc)
+        if x1 >= x0:
+            pygame.draw.rect(s, cab, (x0, 0, x1 - x0 + 1, 1))
+            pygame.draw.rect(s, teal, (x0, 15, x1 - x0 + 1, 1))
+        c = (x0 + x1) // 2
+        for j in range(16):
+            cols = ((x0 - 2, ocre), (x0 - 1, caqui), (x1 + 1, caqui), (x1 + 2, ocre)) if j == 0 else (
+                ((x0 - 2, ocre), (x0 - 1, ocre), (x1 + 1, ocre), (x1 + 2, ocre)) if j == 15 else (
+                (x0 - 2, borde), (x0 - 1, ocre), (x1 + 1, ocre), (x1 + 2, borde)))
+            for xx, col in cols:
+                if 0 <= xx < 256:
+                    s.set_at((xx, j), col)
+        for j in range(15):
+            col_b = caqui if (j == 0 or j == 14) else cab
+            for xx, col in ((x0 + 22, col_b), (x0 + 23, caqui), (x1 - 23, caqui), (x1 - 22, col_b), (c, col_b), (c + 1, col_b)):
+                if 0 <= xx < 256:
+                    s.set_at((xx, 1 + j), col)
+        _blit_256(screen, s, 0.0, float(y_red_ref - 14))
+    else:
+        fg = _obtener_net_fg(backdrop)
+        if fg is not None:
+            _blit_256(screen, fg, 7.0 + gx, float(y_red_ref - 14))
+
+
 def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
                   bola_pos, con_banda: bool, es_deuce: bool = False):
     """Pista en trapecio, proyectada con la camara del original.
@@ -846,6 +1226,10 @@ def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
     backdrop = surf['backdrop']
     COLORES = COLORES_DE[backdrop]
 
+    if backdrop == 'noche':
+        _dibujar_pista_noche(screen, cam)
+        return
+
     ruta_512 = os.path.join(os.path.dirname(__file__), '..', '..', 'assets', 'fondos', f'pista_512_{backdrop}.png')
     if os.path.exists(ruta_512):
         key_512 = backdrop + '_512'
@@ -871,13 +1255,13 @@ def dibujar_pista(screen: Surface, cam, court_key: str, surface_name: str,
                 if juez_izq is None:
                     juez_izq = _cargar_sprite_juez('juez_izq_noche.png')
                 if juez_izq:
-                    _blit_256(screen, juez_izq, -73.0 + gx, gy)
+                    _blit_256(screen, juez_izq, -69.0 + gx, 1.0 + gy)
 
                 juez = _cargar_sprite_juez(f'juez_{backdrop}.png')
                 if juez is None:
                     juez = _cargar_sprite_juez('juez_noche.png')
                 if juez:
-                    _blit_256(screen, juez, 251.0 + gx, 47.0 + gy)
+                    _blit_256(screen, juez, 252.0 + gx, 47.0 + gy)
             except Exception:
                 pass
 
@@ -1248,26 +1632,63 @@ def sprite_raqueta(fase: float = 0.0) -> Surface:
     return s
 
 
-def sprite_pelota(esc: int = 1) -> Surface:
-    """Pelota con el color MEDIDO del original.
+PELOTA_COLOR = (189, 173, 0)
+PELOTA_COLOR_ROJA = (148, 0, 41)
+BALON_FILAS_BAJA = (2, 4, 4, 2)
+BALON_FILAS_MEDIA = (3, 5, 5, 5, 3)
+BALON_FILAS_ALTA = (3, 5, 7, 7, 7, 5, 3)
 
-    No es blanca: en las capturas del emulador la pelota es un blob AMARILLO
-    de 3 a 7 px. Los dos colores que salen son (189,173,0) y (255,239,66),
-    y (239,222,49) en los frames claros (romtools/raros.py). Ese mismo
-    amarillo es lo que hizo posible medirla: tres rastreadores previos
-    buscaban negro puro y se quedaban pegados a las raquetas.
-    """
+
+def color_pelota_de(backdrop: str) -> tuple[int, int, int]:
+    """Color ROM por pista: roja en playa y montana para contrastar; amarilla en el resto."""
+    if backdrop in ('playa', 'montana'):
+        return PELOTA_COLOR_ROJA
+    return PELOTA_COLOR
+
+
+def sprite_pelota(esc: int = 1, color: tuple[int, int, int] = PELOTA_COLOR) -> Surface:
+    """Pelota con el color MEDIDO del original (ROM CGRAM (189,173,0) / (148,0,41))."""
     r = max(1, 2 * esc)
     s = pygame.Surface((r * 2 + 2, r * 2 + 2), pygame.SRCALPHA)
-    # pygame.draw.circle es (superficie, color, centro, radio): se estaba
-    # pasando un rect como centro y reventaba al dibujar la pelota
-    pygame.draw.circle(s, (255, 240, 96), (r + 1, r + 1), r)
-    pygame.draw.circle(s, (216, 200, 40), (r + 1, r + 1), r, 1)
-    if r >= 3:
-        pygame.draw.arc(s, (240, 226, 120),
-                        pygame.Rect(2, 2, r * 2 - 2, r * 2 - 2),
-                        0.5, 2.6, 2)
+    pygame.draw.circle(s, color, (r + 1, r + 1), r)
     return s
+
+
+def dibujar_sprite_balon(screen: pygame.Surface, cam, cx: float, cy: float,
+                         filas: tuple[int, ...], col: tuple[int, int, int]) -> None:
+    """Dibuja el sprite ROM de la pelota (4x4 / 5x5 / 7x7) escalado a la ventana."""
+    sx = float(cam.w) / 256.0
+    sy = float(cam.h) / 224.0
+    n_filas = len(filas)
+    y_inicio = -(n_filas // 2)
+    cx_w = round(float(cx))
+    cy_w = round(float(cy))
+    for dy, ancho in enumerate(filas):
+        x0 = cx_w + int(round((-(ancho // 2)) * sx))
+        x1 = cx_w + int(round((-(ancho // 2) + ancho) * sx))
+        y0 = cy_w + int(round((y_inicio + dy) * sy))
+        y1 = cy_w + int(round((y_inicio + dy + 1) * sy))
+        pygame.draw.rect(screen, col, pygame.Rect(x0, y0, max(1, x1 - x0), max(1, y1 - y0)))
+
+
+def dibujar_radar_balon(screen: pygame.Surface, cam, cx: float, col: tuple[int, int, int]) -> None:
+    """Indicador OAM de pelota alta fuera de pantalla (espejo de court_view.gd)."""
+    sx = float(cam.w) / 256.0
+    sy = float(cam.h) / 224.0
+    negro = (0, 0, 0)
+    cx_w = round(float(cx))
+    for rx, ry, rw, c in (
+        (-3, 3, 7, negro),
+        (-2, 4, 5, col),
+        (-1, 5, 3, col),
+        (0, 6, 1, col),
+        (0, 7, 1, negro),
+    ):
+        x0 = cx_w + int(round(rx * sx))
+        x1 = cx_w + int(round((rx + rw) * sx))
+        y0 = int(round(ry * sy))
+        y1 = int(round((ry + 1) * sy))
+        pygame.draw.rect(screen, c, pygame.Rect(x0, y0, max(1, x1 - x0), max(1, y1 - y0)))
 
 
 # ============================================================================
@@ -1281,8 +1702,8 @@ SAQUE_PREP = 10
 SAQUE_CONTACTO = 93
 SAQUE_FIN = 160
 SAQUE_RITMO = 33.0 / 24.0
-SWING_INICIO = 32
-SWING_DUR = 0.30
+FLIP_CX = {"cerca": -3.0, "lejos": -2.0}
+SWING_DUR = 0.55
 DIVE_DUR = 0.55
 # 0,70 s = los 42 frames medidos del ROM para levantarse tras el buceo
 # ($01:A747, HALLAZGOS 30.1).  Tiene que ser el MISMO que player.py::caido.
@@ -1380,20 +1801,15 @@ def _ultimo_smash(partido) -> bool:
 
 
 def _jugador_flip(j, partido) -> bool:
+    if getattr(j, "golpe_t", 0.0) > 0.0:
+        return bool(getattr(j, "golpe_flip", False))
     if getattr(j, "caido", 0.0) > 0.0 or getattr(j, "dive_t", 0.0) > 0.0:
-        return (j.vx * float(j.lado)) < -0.2
+        return bool(getattr(j, "dive_flip", False))
+    if getattr(j, "swing_t", 0.0) > 0.0:
+        return bool(getattr(j, "swing_flip", False))
     arm = int(getattr(j.ch, "arm", 1) if not isinstance(j.ch, dict) else j.ch.get("arm", 1))
     if getattr(j, "sacando", False) or getattr(j, "en_saque", False):
         return arm == 0
-    if getattr(j, "swing_t", 0.0) > 0.0:
-        diestro = (arm == 1)
-        dx_rel = 0.0
-        ball = getattr(partido, "ball", None)
-        if ball is not None:
-            bx = getattr(getattr(ball, "ball", ball), "x", j.x)
-            dx_rel = (bx - j.x) * float(j.lado)
-        es_forehand = (dx_rel * (1.0 if diestro else -1.0) >= 0.0)
-        return es_forehand != diestro
     vel = j.vel_actual() if callable(getattr(j, "vel_actual", None)) else math.hypot(getattr(j, "vx", 0.0), getattr(j, "vz", 0.0))
     if vel > UMBRAL_PASOS:
         return (j.vx * float(j.lado)) < -0.2
@@ -1413,38 +1829,83 @@ def _frame_animacion(j, lado: str, partido) -> list:
     sacando = getattr(j, "sacando", False)
     en_saque = getattr(j, "en_saque", False)
     swing_t = getattr(j, "swing_t", 0.0)
+    swing_el = float(getattr(j, "swing_el", 0.0))
+    swing_tipo = getattr(j, "swing_tipo", "")
     vel = j.vel_actual() if callable(getattr(j, "vel_actual", None)) else math.hypot(getattr(j, "vx", 0.0), getattr(j, "vz", 0.0))
+    golpe_t = float(getattr(j, "golpe_t", 0.0))
+    golpe_tipo = getattr(j, "golpe_tipo", "")
 
-    if caido > 0.0 or dive_t > 0.0:
+    if golpe_t > 0.0 and f"golpe_{golpe_tipo}" in clips:
+        if rr is not None:
+            rr["fase"] = ""
+        acc = f"golpe_{golpe_tipo}"
+        el_g = max(0.0, float(getattr(j, "golpe_dur", 0.0)) - golpe_t)
+        k = max(0, int(math.floor(el_g * 60.0 + 0.001)))
+    elif caido > 0.0 or dive_t > 0.0:
         acc = "buceo"
         t = (DIVE_DUR - dive_t) if dive_t > 0.0 else DIVE_DUR + (CAIDO_DUR - caido)
         k = int(t * 60.0)
+    elif getattr(j, "saque_fallo_t", 0.0) > 0.0 and "saque_fallo" in clips:
+        if rr is not None:
+            rr["fase"] = ""
+        acc = "saque_fallo"
+        el_f = max(0.0, float(getattr(j, "saque_fallo_dur", 0.0)) - float(getattr(j, "saque_fallo_t", 0.0)))
+        k = max(0, int(math.floor(el_f * 60.0 + 0.001)))
+    elif swing_t > 0.0 and swing_tipo == "saque":
+        if rr is not None:
+            rr["fase"] = ""
+        if "saque_golpe" in clips:
+            acc = "saque_golpe"
+            k = max(0, int(math.floor(swing_el * 60.0 + 0.001)))
+        else:
+            acc = "saque"
+            k = SAQUE_CONTACTO + max(0, int(math.floor(swing_el * 60.0 + 0.001)))
+    elif sacando and getattr(j, "swing_en_toss", False):
+        if rr is not None:
+            rr["fase"] = ""
+        vel_j = j.vel_actual() if callable(getattr(j, "vel_actual", None)) else math.hypot(getattr(j, "vx", 0.0), getattr(j, "vz", 0.0))
+        if vel_j > UMBRAL_PASOS and "pasos" in clips:
+            acc = "pasos"
+        elif "espera" in clips:
+            acc = "espera"
+        sw_dur = float(getattr(j, "swing_dur", 0.55))
+        k = max(0, int(math.floor(max(0.0, swing_el - sw_dur) * 60.0 + 0.001)))
     elif sacando:
-        if rr is None or rr.get("fase") != "viento":
-            rr = {"acc": "saque", "t": 0.0, "fase": "viento"}
-            _anim_est[idx] = rr
-        acc = "saque"
-        t_val = float(rr.get("t", 0.0))
-        k = max(0, min(SAQUE_CONTACTO - 1, int(SAQUE_MARCA + int(t_val * 60.0 * SAQUE_RITMO))))
+        if "saque_toss" in clips:
+            acc = "saque_toss"
+            k = int(math.floor(_reloj(j, "saque_toss") * 60.0))
+        else:
+            if rr is None or rr.get("fase") != "viento":
+                rr = {"acc": "saque", "t": 0.0, "fase": "viento"}
+                _anim_est[idx] = rr
+            acc = "saque"
+            t_val = float(rr.get("t", 0.0))
+            k = max(0, min(SAQUE_CONTACTO - 1, int(SAQUE_MARCA + int(t_val * 60.0 * SAQUE_RITMO))))
     elif en_saque and getattr(j, "pica_t", 0.0) > 0.0:
         if rr is not None:
             rr["fase"] = ""
         acc = "saque_pica"
         k = max(0, int(math.floor((getattr(j, "pica_dur", 0.0) - getattr(j, "pica_t", 0.0)) * 60.0)))
+    elif en_saque and getattr(j, "saque_recoge_t", 0.0) > 0.0 and "saque_recoge" in clips:
+        if rr is not None:
+            rr["fase"] = ""
+        acc = "saque_recoge"
+        k = max(0, int(math.floor((0.20 - float(getattr(j, "saque_recoge_t", 0.0))) * 60.0 + 0.001)))
     elif en_saque and vel <= UMBRAL_PASOS:
         if rr is not None:
             rr["fase"] = ""
-        acc = "saque"
-        k = SAQUE_PREP
-    elif swing_t > 0.0 and rr is not None and (rr.get("fase") in ["viento", "remate"]):
-        if rr.get("fase") == "viento":
-            rr["fase"] = "remate"
-        acc = "saque"
-        k = SAQUE_CONTACTO + int((SWING_DUR - swing_t) * 60.0)
+        if "saque_espera" in clips:
+            acc = "saque_espera"
+            k = 0
+        else:
+            acc = "saque"
+            k = SAQUE_PREP
     elif swing_t > 0.0:
         if rr is not None:
             rr["fase"] = ""
-        if getattr(j, "ultimo_fue_alcance", False) and "alcance" in clips:
+        if swing_tipo and swing_tipo in clips:
+            acc = swing_tipo
+        elif getattr(j, "ultimo_fue_alcance", False) and "alcance" in clips:
             acc = "alcance"
         elif _ultimo_smash(partido) and "smash" in clips:
             acc = "smash"
@@ -1452,18 +1913,20 @@ def _frame_animacion(j, lado: str, partido) -> list:
             acc = "derecha"
         if acc not in clips:
             acc = "derecha"
-        k = SWING_INICIO + int((SWING_DUR - swing_t) * 60.0)
+        k = max(0, int(math.floor(swing_el * 60.0 + 0.001)))
     elif vel > UMBRAL_PASOS:
         acc = "pasos"
         k = int(_reloj(j, "pasos") * 60.0)
     elif rr is not None and rr.get("fase") == "remate":
         rr["fase"] = "recup"
         rr["t_fin"] = float(rr.get("t", 0.0))
+        rr["k_fin"] = SAQUE_CONTACTO + max(0, int(round(swing_el * 60.0)))
         acc = "saque"
-        k = SAQUE_CONTACTO + int(SWING_DUR * 60.0)
+        k = int(rr["k_fin"])
     elif rr is not None and rr.get("fase") == "recup":
         acc = "saque"
-        k = SAQUE_CONTACTO + int(SWING_DUR * 60.0) + int((float(rr.get("t", 0.0)) - float(rr.get("t_fin", 0.0))) * 60.0)
+        k0 = int(rr.get("k_fin", SAQUE_CONTACTO + int(SWING_DUR * 60.0)))
+        k = k0 + int((float(rr.get("t", 0.0)) - float(rr.get("t_fin", 0.0))) * 60.0)
         if k > SAQUE_FIN:
             acc = "espera"
             k = int(_reloj(j, "espera") * 60.0)
@@ -1530,6 +1993,7 @@ def _paletizar_atlas(src_surf: pygame.Surface, ch) -> pygame.Surface:
 
     if sh0 != (255, 255, 255):
         px.replace((255, 255, 255), sh0)
+        px.replace((231, 231, 231), sh0)
         px.replace((214, 214, 214), sh1)
         px.replace((165, 165, 165), sh2)
         px.replace((115, 115, 115), sh3)
@@ -1567,10 +2031,11 @@ def dibujar_jugador(screen: pygame.Surface, cam, j, partido=None):
         pr = cam.proyectar(j.x, j.z)
         w = max(1, int(round(rect.w * esc)))
         h = max(1, int(round(rect.h * esc)))
-        ox = int(round(pr[0] + esc * (dx_val - _anim_k[lado])))
-        oy = int(round(pr[1])) - h
-
         flip = _jugador_flip(j, partido)
+        ox = int(round(pr[0] + esc * (2.0 * FLIP_CX[lado] - (dx_val - _anim_k[lado])) - w)) \
+            if flip else int(round(pr[0] + esc * (dx_val - _anim_k[lado])))
+        oy = int(round(pr[1])) - h - int(round(float(getattr(j, "y", 0.0)) * cam.px_m_vertical(j.z)))
+
         atlas = _obtener_atlas_personaje(getattr(j, "ch", None))
         if atlas is None:
             atlas = _anim_atlas

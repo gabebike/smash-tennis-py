@@ -59,8 +59,10 @@ def fondo_pantalla(cd, alto):
 def nueva_partida(n_humanos=1, dobles=False, court_key='hard', chars=None, sets=1, mascara=None, **kwargs):
     if chars is None:
         chars = [0, 8, 1, 9]
-    return Partido(n_humanos=n_humanos, dobles=dobles, court_key=court_key,
-                   chars=chars, semilla=random.randrange(9999))
+    p = Partido(n_humanos=n_humanos, dobles=dobles, court_key=court_key,
+                chars=chars, sets_a_ganar=sets, semilla=random.randrange(9999))
+    p.preparar_saque()
+    return p
 
 
 def actualizar_audio(p: Partido, audio_mgr: AudioManager | None, state: dict | None):
@@ -113,6 +115,16 @@ def actualizar_audio(p: Partido, audio_mgr: AudioManager | None, state: dict | N
     elif pica_seq < prev_pica:
         state['pica_sfx_seq'] = pica_seq
 
+    # Colision pelota-cuerpo (pelotazo / derribo 0x7C / aturdido 0x94)
+    golpe_seq = sum(getattr(j, 'golpe_sfx_seq', 0) for j in p.jugadores)
+    prev_golpe = state.get('golpe_sfx_seq', 0)
+    if golpe_seq > prev_golpe:
+        state['golpe_sfx_seq'] = golpe_seq
+        golpe_caida = any(getattr(j, 'golpe_t', 0.0) > 0.0 and getattr(j, 'golpe_sfx_tipo', '') == 'caida' for j in p.jugadores)
+        audio_mgr.reproducir_golpe_cuerpo(golpe_caida)
+    elif golpe_seq < prev_golpe:
+        state['golpe_sfx_seq'] = golpe_seq
+
     # Llamada o silbato del arbitro (FAULT, OUT, NET, FINAL SET, etc.)
     if p.ref and p.ref.anuncios_totales != state.get('anuncios_totales', 0):
         state['anuncios_totales'] = p.ref.anuncios_totales
@@ -139,26 +151,37 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
 
     teclas = pygame.key.get_pressed()
 
-    # --- entrada del jugador 1
-    p1 = p.get(0)
-    if p1.humano and p1.caido <= 0:
-        dx = (teclas[pygame.K_RIGHT] or teclas[pygame.K_d]) - \
-             (teclas[pygame.K_LEFT] or teclas[pygame.K_a])
-        dz = (teclas[pygame.K_DOWN] or teclas[pygame.K_s]) - \
-             (teclas[pygame.K_UP] or teclas[pygame.K_w])
-        if dx or dz:
-            if not (p1.en_saque and p1.pica_t > 0.0):
-                p1.mover(dx, dz, p)
-                p1.vel = 6.2 * p1.ch.speed
-        b = p.ball.ball
-        if not p1.sacando:
-            p1.dir_actual = math.atan2(b.x - p1.x, b.z - p1.z)
+    # --- entrada de jugadores humanos (1P usa WASD+flechas; 2P separa WASD / flechas)
+    humanos = [j for j in p.jugadores if j.humano]
+    solo_uno = len(humanos) <= 1
+    b = p.ball.ball
+    if not cam.paneo_arranque_activo():
+        for idx_h, jh in enumerate(humanos[:2]):
+            if jh.caido > 0:
+                continue
+            if idx_h == 0:
+                dx = int(bool(teclas[pygame.K_d])) - int(bool(teclas[pygame.K_a] or teclas[pygame.K_q]))
+                dz = int(bool(teclas[pygame.K_s])) - int(bool(teclas[pygame.K_w]))
+                if solo_uno:
+                    dx += int(bool(teclas[pygame.K_RIGHT])) - int(bool(teclas[pygame.K_LEFT]))
+                    dz += int(bool(teclas[pygame.K_DOWN])) - int(bool(teclas[pygame.K_UP]))
+            else:
+                dx = int(bool(teclas[pygame.K_RIGHT])) - int(bool(teclas[pygame.K_LEFT]))
+                dz = int(bool(teclas[pygame.K_DOWN])) - int(bool(teclas[pygame.K_UP]))
+            dx = max(-1, min(1, dx))
+            dz = max(-1, min(1, dz))
+            if dx or dz:
+                if not (jh.en_saque and jh.pica_t > 0.0):
+                    jh.mover(dx, dz, p)
+            if not jh.sacando and not jh.en_saque:
+                jh.dir_actual = math.atan2(b.x - jh.x, b.z - jh.z)
+
+        p.update(1 / FPS)
+        sprites.actualizar_efectos(p)
+        actualizar_audio(p, audio_mgr, audio_state)
 
     dt = 1 / FPS
-    p.update(dt)
-    sprites.actualizar_efectos(p)
     sprites.actualizar_animaciones(dt)
-    actualizar_audio(p, audio_mgr, audio_state)
 
     # --- pintar
     screen.fill(FONDO.get(p.court_def['backdrop'], (36, 74, 52)))
@@ -176,7 +199,9 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
         _climber_glimpse['t'] = 90
     if p.estado != Estado.ESPERA_SAQUE:
         _climber_glimpse['t'] = 0
-    if _climber_glimpse['t'] > 0 and p.court_def['backdrop'] == 'montana':
+    if cam.paneo_arranque_activo():
+        cam.paneo_arranque_paso()
+    elif _climber_glimpse['t'] > 0 and p.court_def['backdrop'] == 'montana':
         _climber_glimpse['t'] -= 1
         cam.set_pan_escena(cam.pan_x + (0.0 - cam.pan_x) * 0.12,
                            cam.pan_y + (-159.0 - cam.pan_y) * 0.12)
@@ -203,9 +228,8 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
         pygame.draw.ellipse(sh, (0, 0, 0, 90),
                             pygame.Rect(0, 0, esc_s * 2, max(2, esc_s // 2)))
         screen.blit(sh, (sx - esc_s, sy - max(2, esc_s // 2) // 2))
-    # red, con la altura real de 0.914 m
-    sprites.dibujar_red(screen, cx, cam.y_red(), int(cam.ancho_red()),
-                        cam.px_m_vertical(0.0) * court.NET_HEIGHT)
+    # Nota: los 8 escenarios pista_512 ya incluyen la red pintada del ROM y
+    # el escenario noche la dibuja proceduralmente en dibujar_pista / red_z0.
 
     # jugadores ordenados por profundidad (los de lejos primero).
     # La escala del sprite sale del EJE VERTICAL, que es el que codifica la
@@ -261,20 +285,23 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
                     return
 
         sx, sy, _e = cam.proyectar_y(bx, bz, by)
-        esc = max(1, int(round(2 * BALL_R * 1.53 * cam.px_m_vertical(bz))))
+        suelo = cam.proyectar(bx, bz)
+        h_px_256 = (suelo[1] - sy) * (224.0 / float(cam.h))
+        col_pelota = sprites.color_pelota_de(p.court_def['backdrop'])
         if sy < 2:
             cx = max(8, min(cam.w - 8, sx))
-            pygame.draw.polygon(screen, (255, 240, 96), [(cx - 2, 4), (cx + 2, 4), (cx, 7)])
+            sprites.dibujar_radar_balon(screen, cam, cx, col_pelota)
         elif p.estado != Estado.ESPERA_SAQUE and getattr(b, 'terrain_mode', 0) in (12, 14):
-            suelo = cam.proyectar(bx, bz)
-            h_px_256 = (suelo[1] - sy) * (224.0 / float(cam.h))
             idx_s = 0 if h_px_256 >= 56.0 else (1 if h_px_256 >= 40.0 else 2)
-            sprites.dibujar_efecto_terreno(screen, cam, 'efecto_bola_chica.png', idx_s, sx, sy, 0.0)
+            sprites.dibujar_efecto_terreno(screen, cam, 'efecto_bola_chica.png', idx_s, sx, sy, 0.0, col_pelota)
         else:
-            screen.blit(sprites.sprite_pelota(esc), (sx - esc, sy - esc))
+            filas = (sprites.BALON_FILAS_ALTA if h_px_256 >= 56.0 else
+                     (sprites.BALON_FILAS_MEDIA if h_px_256 >= 40.0 else sprites.BALON_FILAS_BAJA))
+            sprites.dibujar_sprite_balon(screen, cam, sx, sy, filas, col_pelota)
 
     # OAM Z-ORDERING DINAMICO (espejo exacto de Godot)
-    elementos = [{'tipo': 'j', 'z': j.z, 'ref': j} for j in p.jugadores]
+    elementos = [{'tipo': 'r', 'z': 0.0}]
+    elementos.extend({'tipo': 'j', 'z': j.z, 'ref': j} for j in p.jugadores)
     if p.ball and p.ball.ball:
         bz = p.bola_muerta_pos[2] if (p.estado == Estado.ESPERA_SAQUE and getattr(p, 'bola_muerta_pos', None)) else p.ball.ball.z
         elementos.append({'tipo': 'b', 'z': bz})
@@ -283,6 +310,8 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
     for el in elementos:
         if el['tipo'] == 'j':
             _dibuja_jugador(el['ref'])
+        elif el['tipo'] == 'r':
+            sprites.dibujar_red_z0(screen, cam, p)
         else:
             _dibuja_pelota()
 
@@ -338,12 +367,13 @@ def main():
     font_grande = pygame.font.SysFont('consolas', 46, bold=True)
     hud = HUD(fuente)
     audio_mgr = AudioManager()
-    audio_state = {'golpes_totales': 0, 'anuncios_totales': 0, 'bounces': 0, 'net_tap': 0, 'estado': -1, 'terreno_sfx_seq': 0, 'pica_sfx_seq': 0}
+    audio_state = {'golpes_totales': 0, 'anuncios_totales': 0, 'bounces': 0, 'net_tap': 0, 'estado': -1, 'terreno_sfx_seq': 0, 'pica_sfx_seq': 0, 'golpe_sfx_seq': 0}
 
     # --autoplay / --dobles / --pista=clave: arrancar sin pasar por el menu.
     # Sirve para ver una demostracion y para hacer capturas de prueba sin
     # depender del teclado, que no llega a pygame desde entrada sintetica.
     argv = sys.argv[1:]
+    paneo = '--sinpaneo' not in argv
     if '--autoplay' in argv:
         dobles = '--dobles' in argv
         key = 'hard'
@@ -361,7 +391,24 @@ def main():
     audio_mgr.reproducir_jingle_partido()
     p = nueva_partida(**cfg)
     cam = Camera(W, H)
+    if paneo:
+        cam.arranque_activo = True
+        cam.paneo_arranque(p.court_def['backdrop'] != 'noche')
     pausa = False
+
+    def _disparar_tecla(jh, shot_btn, mx):
+        if p.estado == Estado.ESPERA_SAQUE and jh.en_saque:
+            if jh.pica_t <= 0.0:
+                p.lanzar_toss(jh)
+        elif jh.sacando:
+            target_saque_x = -jh.x * 0.70
+            target_saque_z = -jh.z * 0.40
+            dir_diag = math.atan2(target_saque_x - jh.x, target_saque_z - jh.z)
+            dir_tiro = dir_diag - mx * 0.08 * float(jh.lado)
+            jh.swing_buffer = 0.0
+            jh.intentar_golpe(p, shot_btn, dir_tiro, 1.0)
+        else:
+            jh.intentar_golpe(p, shot_btn)
 
     while True:
         for e in pygame.event.get():
@@ -374,40 +421,44 @@ def main():
                     return
                 if e.key == pygame.K_F1:
                     pausa = not pausa
-                pj = p.get(0)
-                if e.key in (pygame.K_DOWN, pygame.K_s):
-                    if p.estado == Estado.ESPERA_SAQUE and pj.humano and pj.en_saque and pj.pica_t <= 0.0:
+                if cam.paneo_arranque_activo():
+                    continue
+                humanos = [j for j in p.jugadores if j.humano]
+                solo_uno = len(humanos) <= 1
+                teclas = pygame.key.get_pressed()
+                if len(humanos) >= 1:
+                    pj = humanos[0]
+                    p1_abajo = e.key == pygame.K_s or (solo_uno and e.key == pygame.K_DOWN)
+                    if p1_abajo and p.estado == Estado.ESPERA_SAQUE and pj.en_saque and pj.pica_t <= 0.0:
                         pj.iniciar_bote_saque(p)
-                shot_btn = None
-                if e.key in (pygame.K_j, pygame.K_z):
-                    shot_btn = 'A'
-                elif e.key in (pygame.K_k, pygame.K_x):
-                    shot_btn = 'B'
-                elif e.key in (pygame.K_l, pygame.K_c):
-                    shot_btn = 'X'
-                elif e.key == pygame.K_SPACE:
-                    shot_btn = 'A'
-                if shot_btn is not None and pj.humano:
-                    if p.estado == Estado.ESPERA_SAQUE and pj.en_saque:
-                        if pj.pica_t <= 0.0:
-                            p.lanzar_toss(pj)
-                    elif pj.sacando:
-                        teclas = pygame.key.get_pressed()
-                        mx = (teclas[pygame.K_RIGHT] or teclas[pygame.K_d]) - \
-                             (teclas[pygame.K_LEFT] or teclas[pygame.K_a])
-                        target_saque_x = -pj.x * 0.70
-                        target_saque_z = -pj.z * 0.40
-                        dir_diag = math.atan2(target_saque_x - pj.x, target_saque_z - pj.z)
-                        dir_tiro = dir_diag - mx * 0.08 * float(pj.lado)
-                        if p.ball.ball.y >= 1.8:
-                            pj.intentar_golpe(p, shot_btn, dir_tiro, 1.0)
-                        else:
-                            pj.swing_buffer = 0.35
-                            pj.buffer_boton = shot_btn
-                            pj.buffer_dir = dir_tiro
-                            pj.buffer_pot = 1.0
-                    else:
-                        pj.intentar_golpe(p, shot_btn)
+                    shot_btn = None
+                    if e.key in (pygame.K_j, pygame.K_SPACE) or (solo_uno and e.key == pygame.K_z):
+                        shot_btn = 'A'
+                    elif e.key == pygame.K_k or (solo_uno and e.key == pygame.K_x):
+                        shot_btn = 'B'
+                    elif e.key == pygame.K_l or (solo_uno and e.key == pygame.K_c):
+                        shot_btn = 'X'
+                    elif solo_uno and e.key == pygame.K_TAB:
+                        shot_btn = 'A'
+                    if shot_btn is not None:
+                        mx1 = int(bool(teclas[pygame.K_d])) - int(bool(teclas[pygame.K_a] or teclas[pygame.K_q]))
+                        if solo_uno:
+                            mx1 += int(bool(teclas[pygame.K_RIGHT])) - int(bool(teclas[pygame.K_LEFT]))
+                        _disparar_tecla(pj, shot_btn, max(-1, min(1, mx1)))
+                if len(humanos) >= 2:
+                    p2j = humanos[1]
+                    if e.key == pygame.K_DOWN and p.estado == Estado.ESPERA_SAQUE and p2j.en_saque and p2j.pica_t <= 0.0:
+                        p2j.iniciar_bote_saque(p)
+                    btn2 = None
+                    if e.key in (pygame.K_TAB, pygame.K_z, pygame.K_RSHIFT, pygame.K_RETURN):
+                        btn2 = 'A'
+                    elif e.key == pygame.K_x:
+                        btn2 = 'B'
+                    elif e.key == pygame.K_c:
+                        btn2 = 'X'
+                    if btn2 is not None:
+                        mx2 = int(bool(teclas[pygame.K_RIGHT])) - int(bool(teclas[pygame.K_LEFT]))
+                        _disparar_tecla(p2j, btn2, mx2)
 
         if not pausa:
             jugar_pantalla(screen, clock, p, cam, hud, fuente, audio_mgr, audio_state)

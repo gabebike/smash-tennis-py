@@ -136,6 +136,8 @@ class Partido:
         self.turnos_cambio = 0
         self.juegos_jugados = 0
         self.log: list[str] = []
+        self.punto_t = 0.0
+        self.toss_cae_t = 0.0
         self.strobo = False
 
     # ------------------------------------------------------------------
@@ -168,24 +170,30 @@ class Partido:
         for p in self.jugadores:
             p.update(dt, self)
 
+        b_ref = self.ball.ball
+        prev_bx, prev_by, prev_bz = b_ref.x, b_ref.y, b_ref.z
         if self.estado in (Estado.TOSS, Estado.SAQUE, Estado.RALLY, Estado.PUNTO):
             # La pelota sigue su trayecto tras el punto hasta que frene (frenada medida en ROM).
             self.ball.step(dt)
 
         self._revisar_rebotes()
         self._revisar_fuera()
+        self._revisar_colision_cuerpo(prev_bx, prev_by, prev_bz)
 
         if self.estado == Estado.ESPERA_SAQUE:
             self._tick_espera_saque(dt)
         elif self.estado == Estado.TOSS:
-            # ROM $01:91CB..$9204: si el sacador no hace swing antes de que la
-            # pelota vuelva a la altura de la mano, la recoge limpiamente y
-            # vuelve a ESPERA_SAQUE sin falta ni perdida de punto.
+            # ROM $01:91CB..$9204: si no hubo swing y vuelve a la mano, recoge sin
+            # falta; si ya se hizo swing (y se erro), cae al piso y rebota antes de
+            # marcar falta.
             srv = self.get(self.serve_index)
-            if self.ball.ball.vy < 0.0 and self.ball.ball.y <= 0.85 and srv.swing_t <= 0.0:
+            if self.toss_cae_t > 0.0:
+                self.toss_cae_t -= dt
+                if self.toss_cae_t <= 0.0:
+                    self.toss_cae_t = 0.0
+                    self._finalizar_falta_toss()
+            elif self.ball.ball.vy < 0.0 and self.ball.ball.y <= 0.85 and srv.swing_t <= 0.0 and not srv.swing_en_toss:
                 self.recoger_toss()
-            elif self.ball.ball.y <= BALL_R and self.ball.ball.vy <= 0.0:
-                self._falla(self.serve_index)
         elif self.estado == Estado.PUNTO:
             # LA PELOTA SALE DE ESCENA AL ACABAR EL PUNTO (espejo de match.gd).
             # El original corta la traza del OAM en cuanto acaba el punto y
@@ -222,17 +230,17 @@ class Partido:
         if len(self.equipos) >= 2:
             total_pts = self.equipos[0].puntos_set + self.equipos[1].puntos_set
         lado_deuce = (total_pts % 2 == 0)
-        signo_x = 1.0 if lado_deuce else -1.0
+        # Regla oficial y del ROM ($01:A247/$A330):
+        # En punto par (deuce), cada jugador defiende su derecha:
+        #   cerca (lado=+1) -> +x ; lejos (lado=-1) -> -x.
+        # En punto impar (ad), cada jugador defiende su izquierda:
+        #   cerca (lado=+1) -> -x ; lejos (lado=-1) -> +x.
+        signo_srv = (1.0 if lado_deuce else -1.0) * float(srv.lado)
+        signo_rec = -signo_srv
         hw = court.half_width(self.dobles)
-        x_saque = signo_x * (hw * 0.38)
+        x_saque = signo_srv * (hw * 0.38)
         z_saque = (court.BASELINE_HALF + 0.35) * float(srv.lado)
-
-        srv.x = x_saque
-        srv.z = z_saque
-        srv.vx = srv.vz = 0.0
-        srv.swing_t = 0.0
-        srv.caido = 0.0
-        srv._saque_lado_x = signo_x
+        self.toss_cae_t = 0.0
 
         if self.ball and self.ball.ball and (self.ball.ball.bounces > 0 or self.estado == Estado.PUNTO):
             b_old = self.ball.ball
@@ -240,6 +248,44 @@ class Partido:
                 self.bola_muerta_pos = None
             else:
                 self.bola_muerta_pos = (b_old.x, b_old.y, b_old.z)
+
+        for p in self.jugadores:
+            p.vx = 0.0
+            p.vz = 0.0
+            p.swing_t = 0.0
+            p.swing_en_toss = False
+            p.dive_t = 0.0
+            p.buceo_pend = False
+            p.en_saque = False
+            p.sacando = False
+            p._serve_ready = 0
+            p.pica_t = 0.0
+            p.pica_dur = 0.0
+            p.saque_recoge_t = 0.0
+            p.saque_fallo_t = 0.0
+            p.saque_fallo_dur = 0.0
+            p.caido = 0.0
+            p.golpe_t = 0.0
+            p.golpe_dur = 0.0
+            p.golpe_tipo = ''
+            p.golpe_flip = False
+            p.y = 0.0
+            p.vy = 0.0
+            p._ai_saque_pico = False
+            p.swing_buffer = 0.0
+            p._obj_t = -99.0
+            p._react_t = -99.0
+            p._obj_cruza = False
+            p.dir_actual = math.pi if p.lado > 0 else 0.0
+
+        srv.x = x_saque
+        srv.z = z_saque
+        srv._saque_lado_x = signo_srv
+        srv._saque_espera_x = x_saque
+        srv._saque_espera_z = z_saque
+        srv.en_saque = True
+        self.rally = 1.0
+        self.estado = Estado.ESPERA_SAQUE
 
         b = self.ball.ball
         b.x = srv.x
@@ -255,54 +301,59 @@ class Partido:
         b.cliff_ledge_cd = 0.0
         b.terrain_event_pos = None
 
-
-        for p in self.jugadores:
-            p.en_saque = False
-            p.sacando = False
-            p._serve_ready = 0
-            p.pica_t = 0.0
-            p.pica_dur = 0.0
-            p._ai_saque_pico = False
-            p.swing_buffer = 0.0
-        srv.en_saque = True
-        self.rally = 1.0
-        self.estado = Estado.ESPERA_SAQUE
-
         if self.dobles and len(self.jugadores) >= 4:
             srv_eq = srv.equipo
             comp_srv = None
-            receptor = None
-            comp_rec = None
+            rec_team = []
             for p in self.jugadores:
-                if p == srv:
+                if p is srv:
                     continue
                 if p.equipo == srv_eq:
                     comp_srv = p
-                elif receptor is None:
-                    receptor = p
                 else:
-                    comp_rec = p
+                    rec_team.append(p)
+            receptor = rec_team[0] if (lado_deuce and len(rec_team) >= 1) else (rec_team[1] if len(rec_team) >= 2 else None)
+            comp_rec = rec_team[1] if (lado_deuce and len(rec_team) >= 2) else (rec_team[0] if len(rec_team) >= 1 else None)
 
             if comp_srv is not None:
-                comp_srv.x = -signo_x * (hw * 0.64)
+                comp_srv.x = -signo_srv * (hw * 0.55)
                 comp_srv.z = 4.45 * float(srv.lado)
-                comp_srv.vx = comp_srv.vz = 0.0
+                comp_srv._saque_lado_x = -signo_srv
+                comp_srv._saque_espera_x = comp_srv.x
+                comp_srv._saque_espera_z = comp_srv.z
 
             if receptor is not None:
-                receptor.x = -signo_x * (hw * 0.75)
-                receptor.z = (court.BASELINE_HALF - 0.35) * float(-srv.lado)
-                receptor.vx = receptor.vz = 0.0
+                receptor.x = signo_rec * (court.SINGLES_HALF_W * 0.62)
+                receptor.z = (court.BASELINE_HALF + 0.25) * float(receptor.lado)
+                receptor._saque_lado_x = signo_rec
+                receptor._saque_espera_x = receptor.x
+                receptor._saque_espera_z = receptor.z
 
             if comp_rec is not None:
-                comp_rec.x = signo_x * (hw * 0.49)
-                comp_rec.z = 3.20 * float(-srv.lado)
-                comp_rec.vx = comp_rec.vz = 0.0
+                comp_rec.x = signo_srv * (court.SINGLES_HALF_W * 0.56)
+                comp_rec.z = 3.20 * float(comp_rec.lado)
+                comp_rec._saque_lado_x = signo_srv
+                comp_rec._saque_espera_x = comp_rec.x
+                comp_rec._saque_espera_z = comp_rec.z
+        else:
+            for p in self.jugadores:
+                if p is srv:
+                    continue
+                p.x = signo_rec * (court.SINGLES_HALF_W * 0.56)
+                p.z = (court.BASELINE_HALF + 0.25) * float(p.lado)
+                p._saque_lado_x = signo_rec
+                p._saque_espera_x = p.x
+                p._saque_espera_z = p.z
 
     def lanzar_toss(self, jugador: Player):
         if self.estado != Estado.ESPERA_SAQUE or jugador.idx != self.serve_index or jugador.sacando or jugador.pica_t > 0.0:
             return
         self.bola_muerta_pos = None
+        self.toss_cae_t = 0.0
+        jugador.vx = 0.0
+        jugador.vz = 0.0
         jugador._serve_ready = 0
+        jugador.saque_recoge_t = 0.0
         jugador.swing_buffer = 0.0
         b = self.ball.ball
         b.x = jugador.x
@@ -316,7 +367,10 @@ class Partido:
         # juego (32 m/s^2) el mismo 7.48 da un apex de 0.87 m, el saque se
         # contactaba a 0.81 m en vez de 2.85 y se iba de fondo: medido, el 70%
         # de los puntos acababan en el primer golpe, todos saques.
-        b.vy = math.sqrt(2.0 * court.G_JUEGO * 1.95)
+        # Impulso vertical para alcanzar un cenit alto (~4,57 m, acorde al toss
+        # medido en el ROM $01:9159: sube muy por encima del alcance de raqueta
+        # para que un swing temprano o alto falle por debajo).
+        b.vy = math.sqrt(2.0 * court.G_JUEGO * 3.70)
         # LA GRAVEDAD DEL TOSS NO ES LA DEL GOLPE ANTERIOR
         # ================================================
         # ball.g1/g2 los fija golpear() con el par del ultimo golpe (16..48) y
@@ -335,6 +389,10 @@ class Partido:
         b.net_tap = 0
         jugador.en_saque = False
         jugador.sacando = True
+        jugador.swing_t = 0.0
+        jugador.swing_el = 0.0
+        jugador.swing_conecto = False
+        jugador.swing_en_toss = False
         self.estado = Estado.TOSS
 
     def recoger_toss(self):
@@ -342,13 +400,18 @@ class Partido:
         srv = self.get(self.serve_index)
         srv.en_saque = True
         srv.sacando = False
+        srv.saque_recoge_t = 0.20
         srv.swing_t = 0.0
+        srv.swing_el = 0.0
+        srv.swing_conecto = False
+        srv.swing_en_toss = False
         srv.bucle_swing = 0.0
         srv.swing_buffer = 0.0
         srv.pica_t = 0.0
         srv.pica_dur = 0.0
         srv._serve_ready = 0
         srv._ai_saque_pico = True
+        self.toss_cae_t = 0.0
         b = self.ball.ball
         b.x = srv.x
         b.z = srv.z - float(srv.lado) * 0.35
@@ -374,7 +437,7 @@ class Partido:
             diestro = not diestro
 
         idx = shots.elegir_indice(alt_rel, tras_red, diestro, boton,
-                                  jugador.sacando, cerca_red)
+                                  jugador.sacando, cerca_red or (abs(b.z) < 7.2 and alt_rel > 0.45))
         sh = shots.shot(idx)
         self.ultimo_golpe = sh
         self.golpes_totales += 1
@@ -793,7 +856,16 @@ class Partido:
     def _al_rebotar(self):
         b = self.ball.ball
         if self.estado == Estado.TOSS:
-            self.falta_saque()
+            if self.toss_cae_t <= 0.0:
+                self.faults += 1
+                self.ref.announce(referee.Call.FAULT)
+                self.toss_cae_t = 1.35 if self.faults < 2 else 0.70
+                srv = self.jugadores[self.serve_index]
+                srv.vx = 0.0
+                srv.vz = 0.0
+                srv.swing_t = 0.0
+                srv.saque_fallo_dur = 1.35 if self.faults < 2 else 2.50
+                srv.saque_fallo_t = srv.saque_fallo_dur
             return
         if self.estado == Estado.SAQUE:
             if b.bounces == 1:
@@ -853,6 +925,12 @@ class Partido:
             self._falla(self.ultimo_jugador, referee.Call.OUT_VANISH)
 
     # ------------------------------------------------------------------
+    def _finalizar_falta_toss(self):
+        if self.faults >= 2:
+            self._falla(self.serve_index, referee.Call.FAULT)
+        else:
+            self.preparar_saque()
+
     def falta_saque(self):
         self.faults += 1
         self.ref.announce(referee.Call.FAULT)
@@ -860,11 +938,88 @@ class Partido:
             # la falta es del servidor: el punto es del rival. Antes se
             # pasaba "1 - equipo" a _punto(), que esperaba un indice de
             # jugador, y el punto acababa yendole al propio servidor.
+            srv = self.jugadores[self.serve_index]
+            srv.vx = 0.0
+            srv.vz = 0.0
+            srv.swing_t = 0.0
+            srv.saque_fallo_dur = 2.50
+            srv.saque_fallo_t = 2.50
             self._falla(self.serve_index, referee.Call.FAULT)
         else:
             self.preparar_saque()
 
+    @staticmethod
+    def _seg_en_caja(x0: float, z0: float, x1: float, z1: float,
+                     cx: float, cz: float, rx: float, rz: float) -> float:
+        tmin = 0.0
+        tmax = 1.0
+        for p0, dp, bmin, bmax in ((x0, x1 - x0, cx - rx, cx + rx),
+                                   (z0, z1 - z0, cz - rz, cz + rz)):
+            if abs(dp) < 1e-6:
+                if p0 < bmin or p0 > bmax:
+                    return -1.0
+            else:
+                t1 = (bmin - p0) / dp
+                t2 = (bmax - p0) / dp
+                if t1 > t2:
+                    t1, t2 = t2, t1
+                tmin = max(tmin, t1)
+                tmax = min(tmax, t2)
+                if tmin > tmax:
+                    return -1.0
+        return tmin
+
     # ------------------------------------------------------------------
+    def _revisar_colision_cuerpo(self, prev_bx: float, prev_by: float, prev_bz: float):
+        """ROM $01:B7F6..$B958: colision cuerpo-pelota en rally/saque."""
+        from . import player as player_mod
+        if self.estado not in (Estado.SAQUE, Estado.RALLY):
+            return
+        b = self.ball.ball
+        if not b.in_play or getattr(b, 'terrain_mode', 0) != 0:
+            return
+        for p in self.jugadores:
+            if p.idx == self.ultimo_jugador:
+                continue
+            if p.caido > 0.0 or p.dive_t > 0.0 or p.golpe_t > 0.0:
+                continue
+            t_hit = self._seg_en_caja(
+                prev_bx, prev_bz, b.x, b.z,
+                p.x, p.z, player_mod.RADIO_CUERPO + 0.05, player_mod.RADIO_CUERPO)
+            if t_hit < 0.0:
+                continue
+            by_hit = prev_by + (b.y - prev_by) * t_hit
+            if by_hit < player_mod.GOLPE_ALTURA_MIN or by_hit > player_mod.GOLPE_ALTURA_MAX:
+                continue
+            bvx = b.vx
+            bvz = b.vz
+            vel_ent = b.speed()
+            sh = self.ultimo_golpe
+            fam = sh.get('family', '') if isinstance(sh, dict) else getattr(sh, 'family', '')
+            es_smash = (fam == 'SMASH')
+            mismo_eq = (self.ultimo_jugador is not None
+                        and (p.idx % 2) == (self.ultimo_jugador % 2))
+            tipo = 'cuerpo'
+            if mismo_eq:
+                if es_smash:
+                    tipo = 'caida'
+                elif bvz < 0.0:
+                    tipo = 'socio_a'
+                else:
+                    tipo = 'socio_b'
+            elif es_smash or vel_ent >= player_mod.GOLPE_UMBRAL_CAIDA:
+                tipo = 'caida'
+            b.x = prev_bx + (b.x - prev_bx) * t_hit
+            b.y = by_hit
+            b.z = prev_bz + (b.z - prev_bz) * t_hit
+            b.vx = bvx * 0.125
+            b.vz = -bvz * 0.125
+            b.vy = 0.0
+            b.spin = 0.0
+            p.recibir_golpe_cuerpo(tipo, bvx, bvz)
+            self._falla(p.idx)
+            return
+
     def _gana(self, ganador_idx: int | None,
               call: referee.Call | None = None):
         """El punto es PARA jugador_idx."""

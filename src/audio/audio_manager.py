@@ -119,6 +119,10 @@ class AudioManager:
             except Exception:
                 pass
 
+    def reproducir_golpe_cuerpo(self, es_caida: bool = False) -> None:
+        self.reproducir_rebote(0.52 if es_caida else 0.65)
+        self.reproducir_impacto(0.58 if es_caida else 0.68)
+
     def reproducir_publico(self) -> None:
         if self._sfx_publico:
             try:
