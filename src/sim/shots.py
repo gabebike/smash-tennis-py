@@ -337,13 +337,29 @@ def rom_registro(addr: int) -> tuple[int, int, int, int]:
             rom_byte(addr + 2), rom_byte(addr + 3))
 
 
+# Los 26 bloques de personaje miden $37 bytes y empiezan en $806B.  El ROM
+# sortea un bloque 0..19 por jugador y punto ($0110), no lo fija por
+# personaje; para el clon se usa un bloque estable 0..19 por personaje
+# (fallback reproducible, ver HALLAZGOS §41.5).
+ROM_BLOQUE_TAM = 0x37
+ROM_BLOQUES_JUGABLES = 20
+
+
+def rom_bloque_para_personaje(char_idx: int) -> int:
+    """Bloque estable de fallback para un personaje 0..19."""
+    i = (char_idx % ROM_BLOQUES_JUGABLES + ROM_BLOQUES_JUGABLES) \
+        % ROM_BLOQUES_JUGABLES
+    return ROM_TABLA_BASE + ROM_BLOQUE_TAM * i
+
+
 def rom_vz(b1: int) -> int:
     """Vz del registro ROM: byte x16, 12 bits con signo."""
     v = (b1 << 4) & 0x0FFF
     return v - 0x1000 if v & 0x0800 else v
 
 
-def rom_puntero(idx: int, altura: int = 0, py: int = 0, bloque: int = 0,
+def rom_puntero(idx: int, altura: int = 0, py: int = 0,
+                bloque: int = ROM_TABLA_BASE,
                 off78: int = 0, off7a: int = 0, off7c: int = 0,
                 off7e: int = 0, off80: int = 0, flag1088: int = 0) -> int:
     """Puntero que devuelve el despacho $B061 para el indice de tabla idx.
@@ -399,8 +415,10 @@ def rom_puntero(idx: int, altura: int = 0, py: int = 0, bloque: int = 0,
 def rom_params(idx: int, **estado) -> tuple[int, int, int, int]:
     """(Spd, Vz, G1, G2) reales del golpe idx con el estado del jugador.
 
-    Sin estado solo es exacto para los ids fijos 4..7, 24..28 y 31; para
+    Sin estado solo es exacto para los ids fijos 4..7, 24..27 y 31; para
     los demas hace falta pasar bloque/altura/py/offsets (ver rom_puntero).
+    El bloque por defecto es el 0 ($806B), un fallback neutral; el bloque
+    real de un personaje se elige con rom_bloque_para_personaje().
     """
     spd, b1, g1, g2 = rom_registro(rom_puntero(idx, **estado))
     return spd, rom_vz(b1), g1, g2
