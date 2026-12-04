@@ -302,3 +302,172 @@ DIRECCIONES = {
     'izq':      5.24,
     'arriba_izq': 5.83,
 }
+
+
+# ----------------------------------------------------------------------
+# TABLA ROM DE GOLPES (bank $01): 26 bloques de personaje + slots fijos
+# ----------------------------------------------------------------------
+# Volcado literal de $01:806B..$01:86B0.  Los 26 bloques de personaje
+# empiezan en $806B y miden $37 bytes; justo detras van los 44 slots fijos
+# de 4 bytes ($8601..$86B0).  Cada registro es (Spd, byte de Vz, G1, G2):
+#
+#     Spd     velocidad de profundidad, la usa $B35F con $B2A7/$B277
+#     Vz      byte x16; 12 bits con signo (rom_vz)
+#     G1/G2   gravedad de subida / bajada, 1/256 px/frame^2
+#
+# El despacho NO es una tabla de 24 registros por id (correccion a §26.5):
+# $B061 tiene 34 destinos y el puntero depende del jugador.  Ver
+# rom_puntero() y HALLAZGOS §41.  El clon conserva su tabla calibrada
+# GRAVEDADES_ROM; esta es la fuente ROM exacta para el siguiente paso.
+ROM_TABLA_BASE = 0x806B
+ROM_TABLA_HEX = "b620bb20a01590200105000000260e5ffc29293d010c184921213239211e18381a151d3128201300020b0900010303030100402d0207b09020a015ab209020010300000122115201122838050a203a1e1a192e191013341c141927130b0a0002080700020301010100c02b0508a09720a816b3208e200103000002251056fd282837070b2741211f222f0a051b30271a1a2a0e07130002070801020201010100702d0608c0a815ba20a815ba20010300000323116efc29293a070834381311112e1a140e292a33052c170f0f0002070801040100010100b0250608a0a716b720982093200104000104230d4c03092a3a0a0d293b201b1c362016202e42233e3521191900020608000000000001004028030a9099209d20bc20b3200103000005230d580001264302042c341e16182e2e350934251b1c2e18140b000106070001010100010040290408c08d20ba209420b5200104010006220d54fd20204648fa2b3a1f1a1b2a2c280a2f150f0e291918060001090a00020202010100902b040a809c15ba209f158e200103010007250f76fc2f2f4648ec29381f1720321912143228300a2f1b121205000a060002030003000080240507c0a815b320aa15bf200103000108210d4904181d414cd32529160d0c261e0f13382a1e29261d190700020b0a00010002030100302906097892209e20b7208f2001030100092011560023224348e11d361a14172c2d35082c3033092f1d12160001070800020101010100d0290609a08f20ae209b15bf20010300000a200e53fe22224648f22b2e130a1c2a180f0e2c150c1328180e0e02000b0600000101020101402d070b70b8208e20b520a015010301000b1f0d4945e6283e0b1e243a2014432b14091f2e2611502a1f12140202060601010202020101702b070c88ac20b52094202020000101010c220d5afd24244648e126351913152f2b260d3b1a11302f20141803040b0900010300000100802b05087899209f20bb20a716000000000d220c53fd1e1e4848f22b37150d282b19110d2929230a250903220200070800010101000000802a080a68a715bd20bf209f20000100000e200d4efd1c1c4348de232f170c21242722062b100721221d13080201080700000303020001402b080bb09d20a1209d20b720000301000f210f5338f42c4138fc1c30150f10241810082c05030b2d130d0d0001070601030201000000c02b070a809720a8208d20b42000030001102210491552213e48c0192b130c0c262923083d100b2731140f0f00010b09000102020301004029070b90ab202020962020200000000011220e4dfd1c1c4603063631171111300904312a1a0b22282a260903040b0a00010302020100602b080a889320bc20a7158d2000040100121f124800021b3e1022242e170f12280d0523300704142c160e0f00010a0900030002030000a029070b98972020209320202000000000131f0b46051d1e3c1a36242a1a1010250e05232407030b2a130c0d0001070600000100010001602b0a1058ac20b52094203200000101000c220d4bfe1b1b3a48bc182e150f102c0b051e2e1a0e212620111303040b0900030201010100902b060a90ac20b52094203300000101000c250e50fd201b3801021e34151212300b061932140d1a2b1e121303040b0900030202020100a0300609b8af202020af2020200000000014250d50fd20183801021d3e19181924110712391b161722181006000206070002000003010070300609c0a7162020a520202001040000153f1348001c173a48bc173d221e1e290a041a31241818281007180201090a0101030103010002290720c0922020208e20202000010000161f1c3a051814321a2d17244a23241933101021391919133f0f0e0202080800040300000000e02b1409df66207920662079200105000117150e5ffd21183007061e3203020e20170a0b43202121145a2e05010006080000020303010000250000df3d2634143122191c3a1a19192d281b1c2d1f152b3030404000000000000000002d312d282d3038380000000000000000431016204a0303384d0102345500011860fe19192b1c161e32060515350606353a0606343c05053428180e0e24200e1f1e39141f1e310e3f223412342538172c1a340d331e3612271a3b1120223a143f4d02252560fc222272fc2b2b79fc36364d02262656ff232360ff2b2b6aff333360fb252590fb3d3d98fb4141affb4b4b"
+
+
+def rom_byte(addr: int) -> int:
+    """Byte de la ROM en $01:addr dentro del volcado; 0 fuera."""
+    i = (addr - ROM_TABLA_BASE) * 2
+    if i < 0 or i + 2 > len(ROM_TABLA_HEX):
+        return 0
+    return int(ROM_TABLA_HEX[i:i + 2], 16)
+
+
+def rom_registro(addr: int) -> tuple[int, int, int, int]:
+    """Los 4 bytes (Spd, Vz, G1, G2) que hay en $01:addr."""
+    return (rom_byte(addr), rom_byte(addr + 1),
+            rom_byte(addr + 2), rom_byte(addr + 3))
+
+
+def rom_vz(b1: int) -> int:
+    """Vz del registro ROM: byte x16, 12 bits con signo."""
+    v = (b1 << 4) & 0x0FFF
+    return v - 0x1000 if v & 0x0800 else v
+
+
+def rom_puntero(idx: int, altura: int = 0, py: int = 0, bloque: int = 0,
+                off78: int = 0, off7a: int = 0, off7c: int = 0,
+                off7e: int = 0, off80: int = 0, flag1088: int = 0) -> int:
+    """Puntero que devuelve el despacho $B061 para el indice de tabla idx.
+
+    idx       $10B8,Y / 2 (0..33); el clon usa 0..23
+    altura    $1433 (para el gate de volea, >= $0E)
+    py        $102F,Y (para el gate de smash/saque, [$CC,$12C))
+    bloque    $1074,Y (bloque de personaje; 26 bloques de $37 bytes)
+    off78..   $1078/$107A/$107C/$107E/$1080,Y (offsets por jugador)
+    flag1088  $1088,Y (gate del destino 30)
+
+    Validado contra los 98 impactos de sonda_tabla_golpes: 98/98.
+    """
+    idx %= 34
+    if idx <= 3:
+        return (bloque + (0x17, 0x1B, 0x1F, 0x23)[idx]) & 0xFFFF
+    if idx <= 7:
+        return 0x8601 + 4 * (idx - 4)
+    if idx <= 19:
+        r4 = (idx - 8) % 4
+        if r4 in (0, 2):
+            return (0x8631 + off7a) & 0xFFFF
+        if altura >= 0x0E:
+            return (0x8645 + off7a) & 0xFFFF
+        return ((0x8611 if r4 == 1 else 0x8621) + off78) & 0xFFFF
+    if idx <= 21:
+        if 0xCC <= py < 0x12C:
+            return 0x8605
+        return (bloque + 0x1B) & 0xFFFF
+    if idx <= 23:
+        if 0xCC <= py < 0x12C:
+            return 0x860D
+        return (bloque + 0x23) & 0xFFFF
+    if idx in (24, 26):
+        return 0x8659
+    if idx in (25, 27):
+        return 0x865D
+    if idx == 28:
+        return (0x8661 + off7c) & 0xFFFF
+    if idx == 29:
+        return (0x8671 + off7c) & 0xFFFF
+    if idx == 30:
+        if ((flag1088 - 8) & 0xFFFF) < 4:
+            return (0x86A1 + off80) & 0xFFFF
+        return (0x8681 + off7e) & 0xFFFF
+    if idx == 31:
+        return (0x8691 + off7e) & 0xFFFF
+    if idx == 32:
+        return (bloque + 0x0F) & 0xFFFF
+    return (bloque + 0x13) & 0xFFFF
+
+
+def rom_params(idx: int, **estado) -> tuple[int, int, int, int]:
+    """(Spd, Vz, G1, G2) reales del golpe idx con el estado del jugador.
+
+    Sin estado solo es exacto para los ids fijos 4..7, 24..28 y 31; para
+    los demas hace falta pasar bloque/altura/py/offsets (ver rom_puntero).
+    """
+    spd, b1, g1, g2 = rom_registro(rom_puntero(idx, **estado))
+    return spd, rom_vz(b1), g1, g2
+
+
+def _rom_redondeo(n: int, d: int) -> int:
+    """$808CDF: cociente, +1 si el resto >= d>>1."""
+    d &= 0xFF
+    if d == 0:
+        return 0
+    q, r = divmod(n & 0xFFFF, d)
+    return (q + (1 if r >= (d >> 1) else 0)) & 0xFFFF
+
+
+def _rom_raiz(n: int) -> int:
+    """$808D73: floor(sqrt(n)) + 1."""
+    return math.isqrt(n & 0xFFFF) + 1
+
+
+def rom_t(vz: int, g1: int, g2: int, z: int) -> int:
+    """T de $B553, exacto (396/396 impactos de la sonda).
+
+    vz  velocidad vertical (1/256 px/frame, 16 bits con signo)
+    g1  gravedad de subida (byte)
+    g2  gravedad de bajada (byte)
+    z   altura del contacto (1/256 px)
+    """
+    vz &= 0xFFFF
+    g1 &= 0xFF
+    g2 &= 0xFF
+    z &= 0xFFFF
+    if not (vz & 0x8000):
+        t1 = _rom_redondeo(vz, g1)
+        a = (t1 - 1) & 0xFF
+        half = (vz >> 1) & 0xFFFF
+        # $808B65 trabaja en 8 bits: solo el byte bajo de half.  El byte
+        # alto del producto parcial queda en B y es lo que se suma a z.
+        p1 = (a * (half & 0xFF)) & 0xFFFF
+        alto = p1 & 0xFF00
+        w = (z + alto) & 0xFFFF
+        n = (w * ((g2 << 3) & 0xFFFF) + g2 * g2) & 0xFFFFFFFF
+        s = _rom_raiz((n >> 8) & 0xFFFF)
+        v = ((((s << 4) & 0xFFFF) - g2 - 1) & 0xFFFF) >> 1
+        return (t1 + _rom_redondeo(v, g2)) & 0xFFFF
+    prod = (z * ((g1 << 3) & 0xFFFF)) & 0xFFFFFFFF
+    avz = (-vz) & 0xFFFF
+    x = (avz * 2 + g1) & 0xFFFF
+    n = (prod + x * x) & 0xFFFFFFFF
+    s = _rom_raiz((n >> 8) & 0xFFFF)
+    v = ((((s << 4) & 0xFFFF) - x - 1) & 0xFFFF) >> 1
+    return _rom_redondeo(v, g1)
+
+
+def rom_vx(dx: int, t: int, slot_x: int | None = None,
+           d2: int = 0x2000) -> int:
+    """Vx del apuntado ($B49E..$B50B).
+
+    dx      target - pelota, en px (16 bits con signo)
+    t       divisor T de $B553
+    slot_x  $14B8 (2*id); si esta en [0x10,0x28) se limita a +-0x300
+    d2      $10D2,Y; si es < 0x1000 se escala por (d2>>4)>>8
+    """
+    if t <= 0:
+        return 0
+    vx = (abs(dx) * 256) // t
+    if slot_x is not None and 0x10 <= slot_x < 0x28:
+        vx = min(vx, 0x300)
+    if d2 < 0x1000:
+        vx = (vx * (d2 >> 4)) >> 8
+    return -vx if dx < 0 else vx
