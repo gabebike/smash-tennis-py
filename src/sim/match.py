@@ -911,6 +911,14 @@ class Partido:
                 # no llego a cruzar la red: fallo del que golpeo
                 self._falla(self.ultimo_jugador)
             return
+        if not b.crossed_net:
+            # ROM $01:95E0 (tipo 4, PC $95E3): el PRIMER contacto en el
+            # propio campo cierra el punto; no se espera al segundo bote.
+            # Medido en la traza de 32k: f=7263, bloqueo desde el fondo que
+            # cae en el campo del que golpeo sin cruzar la red.  Antes se
+            # devolvia None en arbitrar() y el punto se retrasaba un bote.
+            self._falla(self.ultimo_jugador)
+            return
         c = self.ref.arbitrar(b.x, b.z, self.dobles, b.speed(),
                              b.crossed_net)
         if c is not None:
