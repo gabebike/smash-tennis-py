@@ -802,6 +802,8 @@ class Partido:
                     return
                 continue
             if e == 'cliff_fall':
+                self.terreno_sfx_tipo = 'cliff'
+                self.terreno_sfx_seq += 1
                 if self.estado in (Estado.TOSS, Estado.SAQUE):
                     self.falta_saque()
                     return
@@ -991,9 +993,11 @@ class Partido:
                 continue
             if p.caido > 0.0 or p.dive_t > 0.0 or p.golpe_t > 0.0:
                 continue
+            if p.swing_t > 0.0 and not p.swing_conecto and p.swing_el < p.swing_windup + p.swing_ventana:
+                continue
             t_hit = self._seg_en_caja(
                 prev_bx, prev_bz, b.x, b.z,
-                p.x, p.z, player_mod.RADIO_CUERPO + 0.05, player_mod.RADIO_CUERPO)
+                p.x, p.z, player_mod.RADIO_CUERPO * 0.75, player_mod.RADIO_CUERPO * 0.70)
             if t_hit < 0.0:
                 continue
             by_hit = prev_by + (b.y - prev_by) * t_hit

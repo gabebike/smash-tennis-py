@@ -50,7 +50,7 @@ ACEL = 52.0
 FRENO = 38.0
 
 # Tiempo de reaccion base de la IA (s), modulado por `ai` del personaje.
-REACCION_IA_S = 0.58
+REACCION_IA_S = 0.28
 
 # PUNTERIA CALIBRADA CONTRA LOS 577 ATERRIZAJES VIVOS DEL ROM
 # (romtools/depth_rom.py y romtools/landings_rom.py, HALLAZGOS 35.3):
@@ -72,6 +72,7 @@ PROF_MIN_ROM = 3.5       # ni tan corto que sea un regalo
 PROF_MAX_ROM = 11.185    # BASELINE_HALF - 0,7: tope duro, NUNCA a la linea
 FRAC_MIN_ROM = 0.35      # objetivo lateral como fraccion del medio ancho
 FRAC_MAX_ROM = 0.55      # (ROM: |u| mediano 0,45, apuntado cruzado)
+FRAC_ATAQUE_IA = 0.90    # ataque IA al espacio abierto (dentro de linea con margen)
 SIGMA_LAT_ROM = 0.005    # dispersion angular base, rad
 SIGMA_LAT_ROM_D = 0.0009 # ...mas 0,0009 rad por metro de distancia al objetivo
 # ALCANCE MEDIDO EN EL ROM, NO SUPUESTO (romtools/hitbox.py)
@@ -229,6 +230,7 @@ class Player:
         # mide golpear() es el vuelo DIAGONAL, no la pura profundidad):
         # ver apuntar_a().  None = sin objetivo elegido.
         self._alcance_obj: float | None = None
+        self._obj_bounces: int = -1
 
     # ------------------------------------------------------------------
     @property
@@ -308,6 +310,7 @@ class Player:
                     self.swing_t = min(self.swing_t, SWING_FOLLOW_DUR)
             if self.swing_t <= 0.0:
                 self.swing_t = 0.0
+                self.swing_conecto = False
         elif self.sacando and self.swing_en_toss and self.saque_fallo_t <= 0.0:
             self.swing_el += dt
         if self.bucle_swing > 0:
@@ -337,30 +340,25 @@ class Player:
                     self.swing_buffer = 0.0
             else:
                 self.swing_buffer = 0.0
-        # GOLPE AMORTIZADO (ver AMORT_BUCEO): corre el plazo y, si vence sin
-        # que la pelota llegue al alcance de pie, se bucea con los argumentos
-        # guardados.  Se resuelve AQUI para que el plazo no se quede colgado
-        # si la persona suelta el boton: un pulso siempre acaba en golpe de
-        # pie o en buceo, nunca queda a medias.  Si la pelota ha salido de la
-        # ventana (distancia o altura), el golpe se pierde y ya.
+        # GOLPE AMORTIZADO (ver AMORT_BUCEO): si mientras se corre hacia la
+        # pelota esta entra en alcance de pie, se dispara el swing de pie al
+        # instante (en vez de esperar a que pase de largo con dot > 0).  Solo
+        # si vence el plazo o pasa de largo sin entrar en alcance se bucea.
         if self.buceo_pend:
-            self.buceo_espera -= dt
-            # LA PELOTA PASA DE LARGO: en cuanto la pelota se aleja (producto
-            # punto de la posicion relativa por su velocidad > 0) el pulso se
-            # resuelve YA, sin esperar al plazo.  Medido con diag_amort.py: a
-            # los 0,20 s la pelota ya habia salido de la ventana (la ventana
-            # entera dura ~0,1 s a 15 m/s) y 43 de 86 resoluciones cayeron
-            # con d > 2,55, con 287 vuelos salvables sin contacto.  Mientras
-            # la pelota se acerca se sigue corriendo (lo que pidio el
-            # jugador): o se llega de pie o, en cuanto pasa de largo, bucea
-            # dentro de la ventana.  El plazo de AMORT_BUCEO queda como red
-            # de seguridad por si la pelota se acerca mas de lo que tarda en
-            # agotarse.
             b = partido.ball.ball
-            dot = ((b.x - self.x) * b.vx + (b.z - self.z) * b.vz)
-            if self.buceo_espera <= 0 or dot > 0.0:
+            if (self.humano and partido.estado.name == 'RALLY'
+                    and self.swing_t <= 0.0 and self.caido <= 0.0
+                    and self.golpe_t <= 0.0 and self.dive_t <= 0.0
+                    and self.puede_alcanzar(b.x, b.z, b.y)):
                 self.buceo_pend = False
-                self._buceo_amortizado(partido)
+                self._iniciar_swing(partido, self.amort_boton, self.amort_dir,
+                                    self.amort_pot, self.amort_obj)
+            else:
+                self.buceo_espera -= dt
+                dot = ((b.x - self.x) * b.vx + (b.z - self.z) * b.vz)
+                if self.buceo_espera <= 0 or dot > 0.0:
+                    self.buceo_pend = False
+                    self._buceo_amortizado(partido)
 
     def _actualizar_bote_saque(self, dt: float, partido):
         b = partido.ball.ball
@@ -507,37 +505,106 @@ class Player:
         d = math.hypot(bx - self.x, bz - self.z)
         if d > r:
             return False
-        # Ventana de altura MEDIDA en el ROM: sus 11 golpes (10 de pie)
-        # tocan la pelota entre 0,41 y 1,32 m (romtools/salida/hitbox.csv,
-        # HALLAZGOS 8.8).  Antes el techo de pie era 2,15: se golpeaban
-        # pelotas a 2,15 m con la cabeza de la raqueta a 1,05, un hueco
-        # vertical de 1,10 m que se ve como "pega sin tocar la raqueta"
-        # (medido con diag_hitbox.py: 15,2% de los golpes de pie por
-        # encima de 1,45, maximo 2,15).  Cerca de la red y en el saque no
-        # hay datos del ROM (sus 11 golpes son todos de fondo, |z| >= 4,96)
-        # y ahi se queda la ventana vieja.
+        if not (self.sacando or self.en_saque) and self.dive_t <= 0.0 and abs(bz - self.z) > 1.15:
+            return False
+        # ROM $01:B677: el impacto de pie admite 0 <= z < 35 px (0,20..1,45 m;
+        # traza2 mide botes desde ~0,25 m). ALT_MIN_CONTACTO (0,50 m) gobierna
+        # la decision de tiro de la IA, no el corte fisico de la raqueta.
         h_max = 3.22 if (self.sacando or self.en_saque) else (2.65 if abs(bz) < 7.2 else 1.45)
-        h_min = 0.20 if self.dive_t > 0 else (ALT_MIN_CONTACTO * 0.70 if abs(bz) < 3.2 else ALT_MIN_CONTACTO)
+        h_min = 0.20
         return by >= h_min and by <= h_max
+
+    def predecir_punto_golpe(self, partido, b, wu_s: float) -> tuple[float, float, float, int]:
+        """ROM $01:996A + $01:B719/$B7CE/$B959: predice trayectoria al impacto para FH/BH."""
+        dt = 1.0 / 60.0
+        bx = float(b.x)
+        by = float(b.y)
+        bz = float(b.z)
+        bvx = float(b.vx)
+        bvy = float(b.vy)
+        bvz = float(b.vz)
+        g1 = float(getattr(b, 'g1', court.G_JUEGO))
+        g2 = float(getattr(b, 'g2', court.G_JUEGO))
+        nb = int(getattr(b, 'bounces', 0))
+        picado = bool(getattr(b, 'flag_saque_picado', False))
+        surf = getattr(partido, 'surface', None)
+        if surf is None:
+            e, fric = 0.60, 1.0
+        elif isinstance(surf, dict):
+            e = float(surf.get('restitution', 0.60))
+            fric = float(surf.get('friction', 1.0))
+        else:
+            e = float(getattr(surf, 'restitution', 0.60))
+            fric = float(getattr(surf, 'friction', 1.0))
+        reach = ALCANCE_RAQUETA + RADIO_CUERPO
+        k_wu = max(1, int(round(wu_s * 60.0)))
+        first_in_box = None
+        best_cross = None
+        best_near = None
+        best_abs_dz = abs(bz - self.z)
+        prev_dz = bz - self.z
+        wu_pos = (bx, by, bz, 0)
+        for k in range(1, 31):
+            g = g1 if bvy >= 0.0 else g2
+            bvy -= g * dt
+            bx += bvx * dt
+            by += bvy * dt
+            bz += bvz * dt
+            if by <= ball_mod.BALL_R:
+                by = ball_mod.BALL_R
+                if bvy < -0.05:
+                    bvy, g1, g2, picado = ball_mod.resolver_rebote_rom(bvy, g1, g2, nb, picado, e)
+                    nb += 1
+                    bvx *= fric
+                    bvz *= fric
+                else:
+                    bvy = 0.0
+            if k == k_wu:
+                wu_pos = (bx, by, bz, k)
+            hm = 2.65 if abs(bz) < 7.2 else 1.45
+            if k >= k_wu and k <= 24:
+                if abs(bz - self.z) <= 1.05 and math.hypot(bx - self.x, bz - self.z) <= reach and 0.20 <= by <= hm:
+                    first_in_box = (bx, by, bz, k)
+                    break
+            cur_dz = bz - self.z
+            if k >= k_wu and best_cross is None:
+                if (prev_dz < 0.0 <= cur_dz) or (prev_dz > 0.0 >= cur_dz):
+                    best_cross = (bx, by, bz, k)
+            if (bvz * float(self.lado)) >= 0.0 and abs(cur_dz) < best_abs_dz:
+                best_abs_dz = abs(cur_dz)
+                best_near = (bx, by, bz, k)
+            prev_dz = cur_dz
+        if first_in_box is not None:
+            return first_in_box
+        if best_cross is not None:
+            return best_cross
+        if (float(b.vz) * float(self.lado)) > 0.1 and best_near is not None:
+            return best_near
+        return wu_pos
 
     def _elegir_swing_anim(self, partido, boton: str, b):
         diestro = (self.arm == 1)
         if self.sacando or partido.estado.name == 'TOSS':
             return ('saque', not diestro, SWING_DUR_NORMAL, SWING_WINDUP_RAPIDO, SWING_VENTANA_SAQUE)
-        d = math.hypot(b.x - self.x, b.z - self.z)
-        dx_b = (b.x - self.x) * float(self.lado)
+        en_red = abs(self.z) < 4.5
+        wu_est = SWING_WINDUP_RAPIDO if en_red else SWING_WINDUP_FONDO
+        bx_p, by_p, bz_p, _k_p = self.predecir_punto_golpe(partido, b, wu_est)
+        d_pred = math.hypot(bx_p - self.x, bz_p - self.z)
+        dx_b = (bx_p - self.x) * float(self.lado)
         if abs(dx_b) < 0.04 and abs(self.vx) > 0.35:
             dx_b = self.vx * float(self.lado)
+        elif abs(dx_b) < 0.04 and abs(b.vx) > 0.35:
+            dx_b = b.vx * float(self.lado)
         es_forehand = (dx_b >= 0.0) if diestro else (dx_b <= 0.0)
-        en_red = abs(self.z) < 4.5
         pred_by = b.y + b.vy * SWING_WINDUP_RAPIDO
-        en_smash = (abs(self.z) < 7.5 and (b.y >= 1.45 or pred_by >= 1.50)
+        en_smash = (abs(self.z) < 7.5 and (b.y >= 1.45 or pred_by >= 1.50 or by_p >= 1.45)
                     and abs(b.x - self.x) < 2.2 and abs(b.z - self.z) < 3.0)
         en_volea = (en_red and not en_smash and b.bounces == 0
                     and abs(b.z - self.z) < 3.0 and abs(b.x - self.x) < 2.4 and b.y < 1.45)
         en_alcance = (not en_smash and not en_volea
-                      and ALCANCE_RAQUETA + 0.22 < d <= ALCANCE_RAQUETA + RADIO_CUERPO + 0.25
-                      and abs(b.z - self.z) < 2.5 and 0.20 <= b.y <= 1.45)
+                      and ALCANCE_RAQUETA + 0.15 < d_pred <= ALCANCE_RAQUETA + RADIO_CUERPO + 0.25
+                      and abs(bx_p - self.x) > 0.75
+                      and abs(bz_p - self.z) < 1.5 and 0.20 <= by_p <= 1.45)
         if en_smash:
             sm_clip = 'smash_alt' if (not es_forehand or boton == 'B') else 'smash'
             return (sm_clip, not diestro, SWING_DUR_SMASH, SWING_WINDUP_RAPIDO, SWING_VENTANA_SMASH)
@@ -595,13 +662,15 @@ class Player:
         alcance = self.alcance_efectivo()
         rel = d / max(alcance, 0.01)
         self.ultimo_fue_alcance = (rel > 0.65 or self.dive_t > 0.0)
+        es_fh_swing = (self.swing_tipo.startswith('derecha') or self.swing_tipo in ('volea_der', 'alcance', 'smash'))
+        cerca_eje = abs(b.x - self.x) < 0.25
         if obj is not None:
             r_imp = self.pos_raqueta(b.x, b.z)
             bx2 = r_imp[0] * 0.65 + b.x * 0.35
             bz2 = r_imp[2] * 0.65 + b.z * 0.35
             dir_final = self.apuntar_a(bx2, bz2, obj[0], obj[1])
             if self.humano and not self.sacando:
-                es_fh = (self.arm == 1) == ((b.x - self.x) * float(self.lado) >= 0.0)
+                es_fh = es_fh_swing if (cerca_eje and self.swing_t > 0.0 and self.dive_t <= 0.0) else ((self.arm == 1) == ((b.x - self.x) * float(self.lado) >= 0.0))
                 s_fh = 1.0 if es_fh else -1.0
                 dir_final += (0.5 - fase_norm) * 0.06 * float(self.lado) * s_fh
         else:
@@ -610,14 +679,14 @@ class Player:
                 self._prof_obj = None
                 self._alcance_obj = None
                 if not self.sacando:
-                    es_fh2 = (self.arm == 1) == ((b.x - self.x) * float(self.lado) >= 0.0)
+                    es_fh2 = es_fh_swing if (cerca_eje and self.swing_t > 0.0 and self.dive_t <= 0.0) else ((self.arm == 1) == ((b.x - self.x) * float(self.lado) >= 0.0))
                     s_fh2 = 1.0 if es_fh2 else -1.0
                     dir_final += (0.5 - fase_norm) * 0.12 * float(self.lado) * s_fh2
         self.dir_actual = dir_final
         idx = partido.golpear(self, boton, dir_final,
                               potencia_extra=(0.94 + 0.06 * (1.0 - min(1.0, rel))) * potencia_extra * sweet_factor)
         if idx in (20, 21):
-            es_fh_sm = (self.arm == 1) == ((b.x - self.x) * float(self.lado) >= 0.0)
+            es_fh_sm = es_fh_swing if (cerca_eje and self.swing_t > 0.0 and self.dive_t <= 0.0) else ((self.arm == 1) == ((b.x - self.x) * float(self.lado) >= 0.0))
             self.swing_tipo = 'smash_alt' if (not es_fh_sm or boton == 'B') else 'smash'
             self.swing_dur = SWING_DUR_SMASH
             self.swing_t = max(self.swing_t, SWING_DUR_SMASH - self.swing_el)
@@ -695,6 +764,7 @@ class Player:
         if self.caido > 0 or self.golpe_t > 0.0 or self.dive_t > 0 or self.swing_t > 0:
             return
         self.dive_t = 0.55
+        self.swing_conecto = False
         dx_dive = (hacia_x - self.x) if hacia_x != 999.0 else self.vx
         if abs(dx_dive) < 0.05:
             dx_dive = (1.0 if self.arm == 1 else -1.0) * float(self.lado)
@@ -705,7 +775,8 @@ class Player:
             dz = hacia_z - self.z
             dist = math.hypot(dx, dz)
             if dist > 0.1:
-                spd_dive = VEL_BASE * self.vel * 1.15
+                spd_base = VEL_BASE * (0.80 + 0.40 * (float(self.vel) - 0.75) / 0.15)
+                spd_dive = max(spd_base, VEL_BASE * self.vel) * 1.15
                 self.vx = (dx / dist) * spd_dive
                 self.vz = (dz / dist) * spd_dive
                 self.dir_actual = math.atan2(dx, dz)
@@ -780,9 +851,21 @@ class Player:
 
         if st == Estado.TOSS:
             if es_srv:
-                # Apuntar al cuadro de saque DIAGONAL del receptor y esperar altura de impacto.
-                tx = -b.x * 0.8 if abs(b.x) > 0.1 else 0.0
+                # Apuntar al cuadro de saque DIAGONAL proyectando al punto estimado de bote.
+                sx_box = -1.0 if b.x >= 0.0 else 1.0
+                sgl_hw = court.SINGLES_HALF_W
+                ox_rec = 0.0
+                for j in partido.jugadores:
+                    if j.lado != self.lado and abs(j.z) > 6.0:
+                        ox_rec = j.x
+                        break
+                a_t = sx_box * 0.65
+                abierta = sx_box * sgl_hw * (0.50 if partido.dobles else 0.58)
+                bx_box = abierta if abs(ox_rec - abierta) >= abs(ox_rec - a_t) else a_t
                 tz = -b.z * 0.92
+                z_est = -4.2 * float(self.lado)
+                escala = (tz - b.z) / (z_est - b.z) if abs(z_est - b.z) > 1.0 else 1.0
+                tx = b.x + (bx_box - b.x) * escala
                 self.dir_actual = math.atan2(tx - b.x, tz - b.z)
                 if (b.y <= 3.55 and b.y >= 2.35 and b.vy < -3.0
                         and self.swing_t <= 0):
@@ -861,36 +944,62 @@ class Player:
         # diag_saque.py midiendo el sesgo del saque.
         altura_ok = b.y > ALT_MIN_CONTACTO or (abs(b.z) < 3.0
                                                 and b.y > ALT_MIN_CONTACTO * 0.64)
-        listo_ahora = False
+        ai_val_ia = float(getattr(self.ch, 'ai', 0.85) if not isinstance(self.ch, dict) else self.ch.get('ai', 0.85))
+        spd_ia = VEL_BASE * (0.80 + 0.40 * (float(self.vel) - 0.75) / 0.15)
+        kd_wu = 0.5 * ball_mod.AIR_RHO * ball_mod.CD * ball_mod.AREA / ball_mod.MASS
+        # Ventana activa del buceo en curso (ROM $01:AE42/$01:AFBF: 18f activos = dive_t >= 0.25).
+        if (self.dive_t >= 0.23 and not self.swing_conecto and self.caido <= 0.0 and self.swing_t <= 0.0
+                and volley and en_mi_campo and viene and self.puede_alcanzar(b.x, b.z, b.y)):
+            boton_act = 'X' if (b.y < 0.45 or (d_ahora > 2.05 and abs(self.x) > court.half_width(partido.dobles) * 0.80)) else 'A'
+            dir_act = self._apuntar(partido, b, boton_act)
+            self.dir_actual = dir_act
+            self.intentar_golpe(partido, boton_act, dir_act)
+            return
         listo_windup = False
-        if not self.buceo_pend and self.swing_t <= 0 and self.caido <= 0 and self.dive_t <= 0:
+        bx_hit, by_hit, bz_hit = b.x, b.y, b.z
+        if volley and en_mi_campo and viene and not self.buceo_pend and self.swing_t <= 0 and self.caido <= 0 and self.dive_t <= 0:
             n_wu = 3 if abs(self.z) < 4.5 else 5
             bxw, byw, bzw = b.x, b.y, b.z
             vxw, vyw, vzw = b.vx, b.vy, b.vz
+            g1w, g2w = b.g1, b.g2
+            nbw = b.bounces
+            picw = b.flag_saque_picado
             e_wu = partido.surface.restitution
             f_wu = partido.surface.friction
             reach_pie = ALCANCE_RAQUETA + RADIO_CUERPO
-            for _iw in range(1, n_wu + 6):
-                vyw -= court.G_JUEGO / 60.0
-                bxw += vxw / 60.0
-                byw += vyw / 60.0
-                bzw += vzw / 60.0
+            dt_f = 1.0 / 60.0
+            for _iw in range(1, n_wu + 10):
+                spw = math.sqrt(vxw * vxw + vyw * vyw + vzw * vzw)
+                kkw = kd_wu * spw
+                vxw += -kkw * vxw * dt_f
+                vyw += (-(g1w if vyw >= 0.0 else g2w) - kkw * vyw) * dt_f
+                vzw += -kkw * vzw * dt_f
+                bxw += vxw * dt_f
+                byw += vyw * dt_f
+                bzw += vzw * dt_f
                 if byw <= ball_mod.BALL_R:
                     byw = ball_mod.BALL_R
-                    vyw = -vyw * e_wu
-                    vxw *= f_wu
-                    vzw *= f_wu
+                    if vyw < -0.05:
+                        vyw, g1w, g2w, picw = ball_mod.resolver_rebote_rom(
+                            vyw, g1w, g2w, nbw, picw, e_wu
+                        )
+                        nbw += 1
+                        vxw *= f_wu
+                        vzw *= f_wu
+                    else:
+                        vyw = 0.0
                 if _iw >= n_wu:
-                    pxw = self.x + self.vx * (float(_iw) / 60.0)
-                    pzw = self.z + self.vz * (float(_iw) / 60.0)
+                    # Al iniciar swing el jugador se planta en (x, z); verificar alcance
+                    # real contra posicion estacionaria + tope |bz - z| <= 1.15.
                     hm_w = 2.65 if abs(bzw) < 7.2 else 1.45
                     alt_w = byw > ALT_MIN_CONTACTO or (abs(bzw) < 3.0 and byw > ALT_MIN_CONTACTO * 0.64)
-                    d_wu = math.hypot(bxw - pxw, bzw - pzw)
-                    if alt_w and byw <= hm_w and (bzw * float(self.lado) > -0.5) and d_wu <= reach_pie - 0.12:
-                        if altura_ok and self.puede_alcanzar(b.x, b.z, b.y):
-                            listo_ahora = True
-                        else:
-                            listo_windup = True
+                    dz_wu = abs(bzw - self.z)
+                    d_wu = math.hypot(bxw - self.x, bzw - self.z)
+                    if (alt_w and byw <= hm_w and (bzw * float(self.lado) > -0.5)
+                            and (b.bounces > 0 or nbw > 0 or abs(self.z) < 4.5)
+                            and dz_wu <= 1.08 and d_wu <= reach_pie - 0.08):
+                        listo_windup = True
+                        bx_hit, by_hit, bz_hit = bxw, byw, bzw
                         break
         if (self.buceo_pend and altura_ok and self.puede_alcanzar(b.x, b.z, b.y)
                 and self.swing_t <= 0 and self.caido <= 0 and self.dive_t <= 0):
@@ -898,90 +1007,280 @@ class Player:
             self.intentar_golpe(partido, self.amort_boton, self.amort_dir,
                                 self.amort_pot, self.amort_obj)
             return
-        if (volley and en_mi_campo and viene and (listo_ahora or listo_windup)
+        if (volley and en_mi_campo and viene and listo_windup
                 and self.swing_t <= 0 and self.caido <= 0 and self.dive_t <= 0):
-            # elegir boton segun altura y distancia a la red
-            cerca = abs(b.z) < 3.2
-            alt = b.y
-            if b.z * self.lado > -0.2 and alt > 1.55 and abs(b.z) < 6.8:
-                boton = 'A'
-            elif alt < 0.45:
-                boton = 'X'
-            else:
-                # El original reparte casi todo en golpes de fondo: su
-                # distribucion de velocidad es estrecha (p25 22, p75 30 m/s).
-                # Antes el boton suave salia en el 30% de los golpes y el
-                # KYOUTUU en el 37% (medido), lo que hundia la mediana a
-                # 8.7 m/s. Ahora el suave es el 12% y el lob el 8%.
-                r = self.rng.random()
-                boton = 'A' if r < 0.80 else ('B' if r < 0.92 else 'X')
-            # apuntar al hueco: al lado contrario
-            self.dir_actual = self._apuntar(partido, b)
+            boton = self._elegir_boton_ia(partido, by_hit, bz_hit, ai_val_ia)
+            self.dir_actual = self._apuntar(partido, b, boton, bx_hit, bz_hit)
             self.intentar_golpe(partido, boton)
-        elif (volley and en_mi_campo and viene and altura_ok and not self.buceo_pend
+        elif (volley and en_mi_campo and viene and not self.buceo_pend
               and self.swing_t <= 0 and self.caido <= 0
               and self.dive_t <= 0):
-            # La rama de buceo dispara en cuanto la pelota entra en la
-            # ventana (1,50 < d <= 2,55, y <= 1,45).  Antes hubo un reloj
-            # de aproximacion que solo dejaba bucear cuando la pelota ya se
-            # alejaba (d_ahora >= _d_ref): bloqueaba 85 de 241 vuelos
-            # salvables, porque un balon que poca y sube solo pasa por la
-            # ventana MIENTRAS se acerca.  Se probo tambien esperar a que
-            # la pelota subiera o dejara de acercarse (b.vy > 0 or not
-            # aprox): subio los no devueltos de 13,2% a 14,1% sin cambiar
-            # la mezcla de contactos (83% buceos), asi que se quito.
+            # Buceo estilo ROM ($01:AD7A/$01:AE1A/$01:B6E1/$01:C121):
+            # Primero simula la trayectoria futura (~32f) para ver si el jugador
+            # aun llega DE PIE a terminar su windup antes del segundo bote. Solo si NO
+            # llega de pie —y esta ya en ventana critica de buceo (k<=7f o perderia el
+            # alcance si espera mas, y no cubre un companero sano en dobles)— se lanza.
             alcance_max = ALCANCE_BUCEO + RADIO_CUERPO
-            if d_ahora <= alcance_max and b.y <= 1.45:
-                self.dir_actual = self._apuntar(partido, b)
-                self.intentar_golpe(partido, 'A')
+            hm_d = 2.65 if abs(b.z) < 7.2 else 1.45
+            altura_buceo_ok = altura_ok or (
+                b.bounces >= 1 and b.y >= 0.20 and b.y <= hm_d
+                and (b.vy < 0.5 or d_ahora > ALCANCE_RAQUETA + RADIO_CUERPO)
+            )
+            if d_ahora <= alcance_max + 0.55 and b.y <= hm_d:
+                reach_pie = ALCANCE_RAQUETA + RADIO_CUERPO
+                bxd, byd, bzd = b.x, b.y, b.z
+                vxd, vyd, vzd = b.vx, b.vy, b.vz
+                g1d, g2d = b.g1, b.g2
+                nbd = b.bounces
+                picd = b.flag_saque_picado
+                e_d = partido.surface.restitution
+                f_d = partido.surface.friction
+                dt_d = 1.0 / 60.0
+                n_wu_d = 3 if abs(self.z) < 4.5 else 5
+                lim_z_d = court.BASELINE_HALF + 0.9
+                hw_d = court.half_width(partido.dobles)
+                fut_bx = []
+                fut_by = []
+                fut_bz = []
+                fut_nb = []
+                run_px = [self.x]
+                run_pz = [self.z]
+                pxd, pzd = self.x, self.z
+                pvxd, pvzd = self.vx, self.vz
+                for _id in range(32):
+                    spd_b = math.sqrt(vxd * vxd + vyd * vyd + vzd * vzd)
+                    kkd = kd_wu * spd_b
+                    vxd += -kkd * vxd * dt_d
+                    vyd += (-(g1d if vyd >= 0.0 else g2d) - kkd * vyd) * dt_d
+                    vzd += -kkd * vzd * dt_d
+                    bxd += vxd * dt_d
+                    byd += vyd * dt_d
+                    bzd += vzd * dt_d
+                    if byd <= ball_mod.BALL_R:
+                        byd = ball_mod.BALL_R
+                        if vyd < -0.05:
+                            vyd, g1d, g2d, picd = ball_mod.resolver_rebote_rom(
+                                vyd, g1d, g2d, nbd, picd, e_d
+                            )
+                            nbd += 1
+                            vxd *= f_d
+                            vzd *= f_d
+                        else:
+                            vyd = 0.0
+                    if nbd >= 2 or abs(bzd) > lim_z_d + 2.5:
+                        break
+                    fut_bx.append(bxd)
+                    fut_by.append(byd)
+                    fut_bz.append(bzd)
+                    fut_nb.append(nbd)
+                    use_obj = self._obj_cruza and self._obj is not None
+                    tx_s = self._obj[0] if use_obj else bxd
+                    raw_tz = self._obj[1] if use_obj else bzd
+                    if self.lado > 0:
+                        tz_s = max(0.35, min(lim_z_d, raw_tz))
+                    else:
+                        tz_s = max(-lim_z_d, min(-0.35, raw_tz))
+                    to_bx = tx_s - pxd
+                    to_bz = tz_s - pzd
+                    dist_p = math.hypot(to_bx, to_bz)
+                    if dist_p > 0.05:
+                        fx_s = (ACEL * 1.65 + FRENO) if (to_bx * pvxd < 0.0) else (FRENO + ACEL)
+                        fz_s = (ACEL * 1.65 + FRENO) if (to_bz * pvzd < 0.0) else (FRENO + ACEL)
+                        pvxd += (to_bx / dist_p) * fx_s * dt_d
+                        pvzd += (to_bz / dist_p) * fz_s * dt_d
+                        vm_s = math.hypot(pvxd, pvzd)
+                        if vm_s > spd_ia:
+                            pvxd *= spd_ia / vm_s
+                            pvzd *= spd_ia / vm_s
+                        pxd = max(-hw_d - 1.1, min(hw_d + 1.1, pxd + pvxd * dt_d))
+                        if self.lado > 0:
+                            pzd = max(0.35, min(lim_z_d, pzd + pvzd * dt_d))
+                        else:
+                            pzd = max(-lim_z_d, min(-0.35, pzd + pvzd * dt_d))
+                    run_px.append(pxd)
+                    run_pz.append(pzd)
+                alcanza_pie_pronto = False
+                for r_idx in range(max(0, len(fut_bx) - n_wu_d + 1)):
+                    px_p = run_px[r_idx]
+                    pz_p = run_pz[r_idx]
+                    for kw in range(r_idx + n_wu_d - 1, min(len(fut_bx), r_idx + n_wu_d + 8)):
+                        bx_k = fut_bx[kw]
+                        by_k = fut_by[kw]
+                        bz_k = fut_bz[kw]
+                        nb_k = fut_nb[kw]
+                        hm_k = 2.65 if abs(bz_k) < 7.2 else 1.45
+                        alt_k = by_k > ALT_MIN_CONTACTO or (abs(bz_k) < 3.0 and by_k > ALT_MIN_CONTACTO * 0.64)
+                        if (alt_k and by_k <= hm_k and (bz_k * float(self.lado) >= 0.35)
+                                and (b.bounces > 0 or nb_k > 0 or abs(self.z) < 4.5)
+                                and abs(bz_k - pz_p) <= 1.13
+                                and math.hypot(bx_k - px_p, bz_k - pz_p) <= reach_pie - 0.04):
+                            alcanza_pie_pronto = True
+                            break
+                    if alcanza_pie_pronto:
+                        break
+                if not alcanza_pie_pronto:
+                    puede_lunge_buceo = False
+                    dive_tx, dive_tz = b.x, b.z
+                    first_dive_f = 99
+                    spd_dive_p = max(spd_ia, VEL_BASE * self.vel) * 1.15
+                    for _il in range(min(14, len(fut_bx))):
+                        bx_l = fut_bx[_il]
+                        by_l = fut_by[_il]
+                        bz_l = fut_bz[_il]
+                        nb_l = fut_nb[_il]
+                        hm_l = 2.65 if abs(bz_l) < 7.2 else 1.45
+                        if (by_l >= 0.20 and by_l <= hm_l and (bz_l * float(self.lado) >= 0.35)
+                                and (b.bounces > 0 or nb_l > 0 or abs(self.z) < 4.5)):
+                            t_l = float(_il + 1) * dt_d
+                            dx_l = bx_l - self.x
+                            dz_l = bz_l - self.z
+                            d_l = math.hypot(dx_l, dz_l)
+                            scale_l = min(d_l, spd_dive_p * t_l) / max(0.1, d_l)
+                            pxl = self.x + dx_l * scale_l
+                            pzl = self.z + dz_l * scale_l
+                            if self.lado > 0:
+                                pzl = max(0.35, min(lim_z_d, pzl))
+                            else:
+                                pzl = max(-lim_z_d, min(-0.35, pzl))
+                            if math.hypot(bx_l - pxl, bz_l - pzl) <= alcance_max - 0.04:
+                                first_dive_f = _il + 1
+                                dive_tx = bx_l
+                                dive_tz = bz_l
+                                break
+                    if (d_ahora <= alcance_max - 0.03 and altura_buceo_ok
+                            and (first_dive_f <= 6 or (b.y <= ALT_MIN_CONTACTO and b.vy < 1.0) or len(fut_bx) <= 6)):
+                        puede_lunge_buceo = True
+                        dive_tx = b.x
+                        dive_tz = b.z
+                    elif first_dive_f <= 6:
+                        puede_lunge_buceo = True
+                    if puede_lunge_buceo and partido.dobles:
+                        for mate in partido.jugadores:
+                            if mate.lado == self.lado and mate is not self:
+                                if mate.dive_t > 0.20 or (mate.swing_t > 0.0 and not mate.swing_conecto):
+                                    puede_lunge_buceo = False
+                                    break
+                                if mate.caido <= 0.0 and mate.saque_fallo_t <= 0.0:
+                                    if (abs(self.z) < 5.5 and b.bounces <= 1 and (b.vz * float(self.lado)) > 1.5
+                                            and abs(mate.z) > 6.0 and abs(b.z) < abs(mate.z) and d_ahora > 1.55):
+                                        puede_lunge_buceo = False
+                                        break
+                                    spd_m = VEL_BASE * (0.80 + 0.40 * (float(mate.vel) - 0.75) / 0.15)
+                                    t_mate = math.hypot(dive_tx - mate.x, dive_tz - mate.z) / max(3.5, spd_m)
+                                    t_yo = math.hypot(dive_tx - self.x, dive_tz - self.z) / max(3.5, spd_ia)
+                                    if t_mate <= t_yo or (t_mate < t_yo + 0.10 and math.hypot(b.x - mate.x, b.z - mate.z) <= d_ahora + 0.15):
+                                        puede_lunge_buceo = False
+                                        break
+                    if puede_lunge_buceo:
+                        boton_d = 'X' if (b.y < 0.45 or (d_ahora > 2.05 and abs(self.x) > court.half_width(partido.dobles) * 0.80)) else 'A'
+                        dir_d = self._apuntar(partido, b, boton_d)
+                        self.bucear(dive_tx, dive_tz)
+                        self.dir_actual = dir_d
+                        self.intentar_golpe(partido, boton_d, dir_d)
+
+    def _elegir_boton_ia(self, partido, alt: float, bz_hit: float, ai_val: float) -> str:
+        if bz_hit * self.lado > -0.2 and alt > 1.55 and abs(bz_hit) < 6.8:
+            return 'A'
+        if alt < 0.45:
+            return 'X'
+        opp_en_red = False
+        opp_lejos = False
+        for j in partido.jugadores:
+            if j.lado != self.lado:
+                if abs(j.z) < 4.8:
+                    opp_en_red = True
+                if not partido.dobles and abs(j.z) > 10.6:
+                    opp_lejos = True
+        if opp_en_red and abs(bz_hit) > 6.2 and self.rng.random() < 0.30 * ai_val:
+            return 'X'
+        if opp_lejos and abs(bz_hit) < 7.2 and alt >= 0.70 and self.rng.random() < 0.22 * ai_val:
+            return 'B'
+        r = self.rng.random()
+        return 'A' if r < 0.84 else ('B' if r < 0.94 else 'X')
 
     # ------------------------------------------------------------------
-    def _apuntar(self, partido, b) -> float:
+    def _apuntar(self, partido, b, boton: str = 'A', bx_orig: float = 999.0, bz_orig: float = 999.0) -> float:
         """Direccion del golpe, en angulo de MARCO DE MUNDO (ver golpear()).
 
-        Apunta al hueco del lado contrario, con dispersion MEDIDA contra el
-        ROM: los 577 aterrizajes vivos dan |u| mediano 0,45 (p99 0,675,
-        max 0,82) y profundidad mediana 7,06 m pasada la red, y ningun
-        bote sale por lateral (romtools/landings_rom.py + depth_rom.py,
-        HALLAZGOS 35).  Una IA que nunca falla produce rallies de 25 golpes
-        de media y un arbitro que no llama nunca, que no es tennis; por eso
-        hay dispersion, pero del TAMANO medido, no del que parezca razonable.
+        Apunta al espacio abierto del lado rival leyendo su posicion/inercia y
+        profundidad, modulando anchura y mezcla tactica por `ai` del personaje y
+        respetando el tope seguro dentro de linea. Espejo de player.gd::_apuntar.
         """
+        bx_a = bx_orig if bx_orig != 999.0 else b.x
+        bz_a = bz_orig if bz_orig != 999.0 else b.z
         hw = court.half_width(partido.dobles)
-        # alternar lado para no quedarse siempre en la misma diagonal
-        signo = -1 if (self.idx % 2 == 0) else 1
-        if self.rng.random() < 0.35:
-            signo = -signo
+        ai_val = float(getattr(self.ch, 'ai', 0.85) if not isinstance(self.ch, dict) else self.ch.get('ai', 0.85))
+        agilidad = max(0.0, min(1.0, (ai_val - 0.70) / 0.25))
+        en_buceo = self.dive_t > 0.0
+        max_frac = FRAC_MAX_ROM + (FRAC_ATAQUE_IA - FRAC_MAX_ROM) * agilidad
+        if en_buceo:
+            max_frac = min(max_frac, 0.56)
 
-        # PROFUNDIDAD OBJETIVO, metros pasada la red, con la dispersion del
-        # ROM (PROF_*).  Es el dato que golpear() usa como tope de alcance,
-        # y aqui el largo nominal contra el que se calcula el angulo
-        # lateral: los dos tienen que mirar al mismo sitio, o el angulo se
-        # calcula contra un vuelo que no va a ocurrir y la pelota se va de
-        # costado.  El tope viejo (BASELINE_HALF + d_red - 0,7) hacia
-        # aterrizar SIEMPRE a 0,7 m de la linea, v = 0,94, y por eso el
-        # 10-14% salia por el costado y el resto se quedaba clavado ahi.
-        prof = self.rng.gauss(PROF_ROM, PROF_SIGMA_ROM)
+        opps = [j for j in partido.jugadores if j.lado != self.lado]
+        min_opp_z = 12.0
+        max_opp_z = 0.0
+        for opp in opps:
+            min_opp_z = min(min_opp_z, abs(opp.z))
+            max_opp_z = max(max_opp_z, abs(opp.z))
+
+        prof_mu = PROF_ROM - 0.55 * agilidad
+        prof_sig = PROF_SIGMA_ROM * (1.0 - 0.25 * agilidad)
+        if boton == 'X':
+            prof_mu = PROF_MAX_ROM - 1.25
+            prof_sig = 0.85
+        elif boton == 'B' and not partido.dobles and max_opp_z > 9.5:
+            prof_mu = PROF_MIN_ROM + 0.85
+            prof_sig = 0.65
+        elif min_opp_z < 5.0:
+            prof_mu = PROF_ROM + 2.0
+        prof = self.rng.gauss(prof_mu, prof_sig)
         if prof < PROF_MIN_ROM:
             prof = PROF_MIN_ROM
         elif prof > PROF_MAX_ROM:
             prof = PROF_MAX_ROM
         self._prof_obj = prof
 
-        # objetivo lateral: el ROM reparte el |u| entre 0,35 y 0,55 del
-        # medio ancho (mediana 0,45), o sea golpes cruzados a media pista.
-        # Antes era 0,03-0,30 (casi rectos por el centro) y la dispersion
-        # de abajo empujaba el resto hasta fuera de linea.
-        frac = self.rng.uniform(FRAC_MIN_ROM, FRAC_MAX_ROM)
-        objetivo_x = signo * hw * frac
+        objetivo_x = 0.0
+        if not opps:
+            signo_f = -1 if (self.idx % 2 == 0) else 1
+            if self.rng.random() < 0.35:
+                signo_f = -signo_f
+            objetivo_x = signo_f * hw * self.rng.uniform(FRAC_MIN_ROM, FRAC_MAX_ROM)
+        elif not partido.dobles:
+            opp = opps[0]
+            ox = max(-hw, min(hw, opp.x + opp.vx * 0.26))
+            if abs(ox) >= 0.45:
+                signo = -1.0 if ox > 0.0 else 1.0
+            else:
+                signo = -1.0 if b.x >= 0.0 else 1.0
+            if self.rng.random() < 0.14 * (1.15 - agilidad):
+                signo = -signo
+            frac_min = FRAC_MIN_ROM + 0.14 * agilidad
+            if min_opp_z < 5.0 and not en_buceo:
+                frac_min = min(max_frac, 0.56)
+            frac = self.rng.uniform(min(frac_min, max_frac), max_frac)
+            objetivo_x = signo * hw * frac
+        else:
+            w_lado = hw * min(max_frac * 0.76, 0.70)
+            cand_gap = max(-w_lado, min(w_lado, (opps[0].x + opps[1].x) * 0.5)) if len(opps) >= 2 else 0.0
+            cands = [-w_lado, 0.0, w_lado, cand_gap]
+            best_c = 0.0
+            best_score = -1.0
+            for c in cands:
+                d_min = 99.0
+                for opp in opps:
+                    ox_d = max(-hw, min(hw, opp.x + opp.vx * 0.24))
+                    dd = math.hypot((c - ox_d) * 1.15, (prof - abs(opp.z)) * 0.30)
+                    if dd < d_min:
+                        d_min = dd
+                score = d_min + self.rng.random() * (0.45 * (1.15 - agilidad))
+                if score > best_score:
+                    best_score = score
+                    best_c = c
+            objetivo_x = best_c
+
         objetivo_z = -(prof * self.lado)
-        ang = self.apuntar_a(b.x, b.z, objetivo_x, objetivo_z)
-        # LA IA USA EL TOPE DE SIEMPRE (d_red + prof): _alcance_obj, la
-        # distancia DIAGONAL al objetivo, solo la fija el mando humano
-        # (intentar_golpe con obj).  Sin este reset la IA recortaria
-        # contra la diagonal y se correria la calibracion de los
-        # aterrizajes del ROM (landings_nosotros.py, HALLAZGOS 35).
-        # Espejo de player.gd::_apuntar.
+        ang = self.apuntar_a(bx_a, bz_a, objetivo_x, objetivo_z)
         self._alcance_obj = None
         return ang
 
@@ -1050,7 +1349,7 @@ class Player:
         # 0,30 contra el 27% del ROM (landings_nosotros.py, HALLAZGOS 35.3).
         eje = 0.0 if dz > 0 else math.pi
         desv = (ang - eje + math.pi) % (2 * math.pi) - math.pi
-        tope = 0.55
+        tope = 0.62
         ang = eje + max(-tope, min(tope, desv))
 
         # DISPERSION ANGULAR, calibrada contra los aterrizajes del ROM.
@@ -1075,61 +1374,89 @@ class Player:
         viejo = getattr(self, '_obj', None)
         edad = partido.t - getattr(self, '_obj_t', -99.0)
         flanco = viene_a_mi != getattr(self, '_obj_cruza', False)
+        rebote_nuevo = viene_a_mi and b.bounces != getattr(self, '_obj_bounces', -1)
 
-        # REACCION DE LA IA: leer el tiro cuesta tiempo.  Mientras dure la
-        # reaccion el jugador NO cambia de objetivo: se queda recuperando
-        # donde estaba, y solo cuando termina calcula la intercepcion con el
-        # tiempo que le queda.  Medido en el ROM (romtools/ritmo_puntos.py,
-        # traza3): el 12,2% de los botes no se devuelve (80/656) y en esos
-        # botes el receptor esta a mediana 8,37 m, con puede_alcanzar=False
-        # en 21/21; aqui solo fallaba el 0,6% (21/3336) porque la IA leia el
-        # tiro en el mismo frame y siempre llegaba.  Es lo que separa un
-        # punto del ROM (2,88/min, 9,2 golpes) de un rally infinito.
-        #
-        # OJO con reiniciar el reloj: mientras la pelota viene, flanco sigue
-        # siendo True (no se actualiza _obj_cruza sin recalcular), asi que el
-        # reinicio tiene que ir por su propio interruptor (_react_t < -50).
         if not viene_a_mi:
             self._react_t = -99.0
         elif flanco and getattr(self, '_react_t', -99.0) < -50.0:
             self._react_t = partido.t
         ai_val = float(getattr(self.ch, 'ai', 0.85) if not isinstance(self.ch, dict) else self.ch.get('ai', 0.85))
-        react_s = REACCION_IA_S * max(0.75, min(1.25, 1.20 - 0.40 * ((ai_val - 0.75) / 0.20)))
+        react_s = REACCION_IA_S * max(0.70, min(1.30, 1.25 - 0.50 * ((ai_val - 0.75) / 0.20)))
         if partido.estado.name == 'SAQUE':
-            react_s *= 0.35
+            react_s *= 0.30
         react = viene_a_mi and \
             (partido.t - getattr(self, '_react_t', -99.0)) < react_s
         spd = VEL_BASE * (0.80 + 0.40 * (float(self.vel) - 0.75) / 0.15)
 
         if not react and (viejo is None or not viene_a_mi
-                          or edad > 0.18 or flanco):
+                          or edad > 0.06 or flanco or rebote_nuevo):
             if viene_a_mi:
                 obj = intercepcion(b, self.lado, self.x, self.z,
-                                   spd * 0.96, 2.5,
+                                   spd * 0.98, 2.5,
                                    partido.surface,
                                    abs(self.z) < 4.5 and partido.estado.name != 'SAQUE')
                 if obj is not None:
                     bx_obj = float(obj[0])
                     bz_obj = float(obj[1])
-                    diestro = (self.arm == 1)
-                    es_forehand = ((bx_obj - self.x) * float(self.lado) * (1.0 if diestro else -1.0) >= 0.0)
-                    r_offset = (0.68 if es_forehand else -0.68) * float(self.lado)
-                    self._obj = (bx_obj - r_offset, bz_obj + 0.20 * float(self.lado))
+                    yo_cubro = True
+                    if partido.dobles and partido.estado.name != 'SAQUE':
+                        for mate in partido.jugadores:
+                            if (mate.lado == self.lado and mate is not self
+                                    and mate.caido <= 0.0 and mate.dive_t <= 0.0
+                                    and mate.saque_fallo_t <= 0.0):
+                                spd_m = VEL_BASE * (0.80 + 0.40 * (float(mate.vel) - 0.75) / 0.15)
+                                t_yo = math.hypot(bx_obj - self.x, bz_obj - self.z) / max(3.5, spd)
+                                t_mate = math.hypot(bx_obj - mate.x, bz_obj - mate.z) / max(3.5, spd_m)
+                                if abs(bz_obj) > 6.5:
+                                    if abs(self.z) < 5.5:
+                                        t_yo += 0.14
+                                    if abs(mate.z) < 5.5:
+                                        t_mate += 0.14
+                                elif abs(bz_obj) < 5.2:
+                                    if abs(self.z) > 6.5:
+                                        t_yo += 0.18
+                                    if abs(mate.z) > 6.5:
+                                        t_mate += 0.18
+                                if t_mate + 0.14 < t_yo:
+                                    yo_cubro = False
+                                    sup_x = max(-hw * 0.72, min(hw * 0.72, -bx_obj * 0.48))
+                                    sup_z = (4.2 if (abs(bz_obj) > 6.2 or abs(mate.z) > 6.2) else 9.4) * float(self.lado)
+                                    self._obj = (sup_x, sup_z)
+                                break
+                    if yo_cubro:
+                        despl_x = bx_obj - self.x
+                        r_offset = 0.0
+                        if abs(despl_x) > 0.35:
+                            diestro = (self.arm == 1)
+                            es_forehand = (despl_x * float(self.lado) * (1.0 if diestro else -1.0) >= 0.0)
+                            r_offset = (0.38 if es_forehand else -0.38) * float(self.lado)
+                        self._obj = (bx_obj - r_offset, bz_obj + 0.14 * float(self.lado))
                     self._obj_t = partido.t
+                    self._obj_bounces = b.bounces
                 else:
                     vz_safe = b.vz if abs(b.vz) > 1.0 else (float(self.lado) * 16.0)
                     t_est = max(0.1, (float(self.lado) * 9.5 - b.z) / vz_safe)
                     px_est = max(-hw, min(hw, b.x + b.vx * t_est))
                     self._obj = (px_est, 9.5 * float(self.lado))
                     self._obj_t = partido.t
+                    self._obj_bounces = b.bounces
             else:
-                self._obj = (max(-hw * 0.55, min(hw * 0.55, b.x * 0.35)),
-                             9.3 * float(self.lado))
+                if partido.dobles:
+                    lado_pref = -1.0 if (self.idx % 2 == 0) else 1.0
+                    rec_x = max(-hw * 0.78, min(hw * 0.78, b.x * 0.32 + lado_pref * hw * 0.42))
+                    rec_z = (4.0 if (self.idx % 2 == 0) else 9.3) * float(self.lado)
+                    self._obj = (rec_x, rec_z)
+                else:
+                    ai_rec = float(getattr(self.ch, 'ai', 0.85) if not isinstance(self.ch, dict) else self.ch.get('ai', 0.85))
+                    subir_red = abs(self.z) < 7.2 and b.z * float(self.lado) < -4.0 and ai_rec >= 0.80
+                    rec_z = (3.9 if (abs(self.z) < 5.2 or subir_red) else 9.6) * float(self.lado)
+                    self._obj = (max(-hw * 0.48, min(hw * 0.48, b.x * 0.40)), rec_z)
                 self._obj_t = partido.t
+                self._obj_bounces = b.bounces
             self._obj_cruza = viene_a_mi
             viejo = getattr(self, '_obj', None)
 
-        px, pz = viejo if viejo else (0.0, 9.3 * float(self.lado))
+        px, pz = viejo if viejo else (0.0, 9.6 * float(self.lado))
         self._mover_ia_hacia(dt, px, pz, spd, hw)
 
     def _ai_esperar_saque(self, dt: float, partido, b):
@@ -1154,17 +1481,20 @@ class Player:
     def _mover_ia_hacia(self, dt: float, px: float, pz: float, spd: float, hw: float):
         if self.swing_t > 0.0 or self.dive_t > 0.0 or self.caido > 0.0 or self.golpe_t > 0.0:
             return
-        px = max(-hw - 0.4, min(hw + 0.4, px))
+        px = max(-hw - 0.6, min(hw + 0.6, px))
+        lim_p = court.BASELINE_HALF + 0.78
         if pz * self.lado < 0.35:
             pz = 0.8 * float(self.lado)
+        elif pz * self.lado > lim_p:
+            pz = lim_p * float(self.lado)
 
         dx = px - self.x
         dz = pz - self.z
         d = math.hypot(dx, dz)
-        if d > 0.10:
-            prisa = max(0.55, min(1.0, d / 0.85))
-            fx_ai = (ACEL * 1.55 + FRENO) if (dx * self.vx < 0.0) else (FRENO + ACEL * prisa)
-            fz_ai = (ACEL * 1.55 + FRENO) if (dz * self.vz < 0.0) else (FRENO + ACEL * prisa)
+        if d > 0.06:
+            prisa = max(0.78, min(1.0, d / 0.35))
+            fx_ai = (ACEL * 1.65 + FRENO) if (dx * self.vx < 0.0) else (FRENO + ACEL * prisa)
+            fz_ai = (ACEL * 1.65 + FRENO) if (dz * self.vz < 0.0) else (FRENO + ACEL * prisa)
             self.vx += (dx / d) * fx_ai * dt
             self.vz += (dz / d) * fz_ai * dt
             v_mag_ai = math.hypot(self.vx, self.vz)
@@ -1172,7 +1502,7 @@ class Player:
                 esc_ai = spd / v_mag_ai
                 self.vx *= esc_ai
                 self.vz *= esc_ai
-        if abs(dz) > 0.15:
+        if abs(dz) > 0.15 or d > 0.35:
             self.dir_actual = math.atan2(dx, dz)
 
     @staticmethod
@@ -1282,8 +1612,13 @@ def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
     v_jug = max(3.5, v_jug)
 
     reboto = False
-    carrera = None      # (t_llegada - t_pelota, x, z, es_fondo) del menos
-                        # imposible cuando no llega a ninguno
+    mejor_buceo = None  # (t_llegada - t_pelota, x, z, es_fondo) en ventana de buceo
+    carrera = None      # (t_llegada - t_pelota, x, z, es_fondo) del mejor fallback jugable
+    r_pie_x = 0.85
+    r_pie_z = 0.55
+    r_buceo = ALCANCE_BUCEO + RADIO_CUERPO - 0.25
+    lim_z = court.BASELINE_HALF + 0.80
+    lim_x = court.DOUBLES_HALF_W + 1.05
     for i in range(pasos):
         t = (i + 1) * dt
         sp = math.sqrt(vx * vx + vy * vy + vz * vz)
@@ -1317,16 +1652,27 @@ def intercepcion(b, lado: int, px: float = 0.0, pz: float = 10.6,
                 if abs(vx) < 0.1 and abs(vz) < 0.1:
                     break
         elif (reboto or permite_volea or abs(z) < 4.5) \
-                and z * lado > 0.30 and ALT_MIN_CONTACTO <= y <= (2.65 if abs(z) < 7.2 else 1.45):
-            d = math.hypot(x - px, z - pz)
-            t_llegada = d / v_jug
-            if t_llegada <= t:
-                # llega: la simulacion va en orden de tiempo, asi que este
-                # es el PRIMER punto alcanzable del vuelo
+                and z * lado > 0.30 and 0.25 <= y <= (2.65 if abs(z) < 7.2 else 1.45):
+            d_cuerpo = math.hypot(x - px, z - pz)
+            req_dx = max(0.0, abs(x - px) - r_pie_x)
+            req_dz = max(0.0, abs(z - pz) - r_pie_z)
+            d_req = math.hypot(req_dx, req_dz)
+            t_pie = (0.06 if d_req > 0.20 else 0.0) + d_req / v_jug
+            en_pista = abs(x) <= lim_x and abs(z) <= lim_z
+            if t_pie <= t and en_pista and y >= ALT_MIN_CONTACTO:
                 return (x, z, reboto)
-            if carrera is None or t_llegada - t < carrera[0]:
-                carrera = (t_llegada - t, x, z, reboto)
+            t_dive = max(0.0, d_cuerpo - r_buceo) / v_jug + 0.06
+            if t_dive <= t and en_pista:
+                m_b = t_dive - t
+                if mejor_buceo is None or m_b < mejor_buceo[0]:
+                    mejor_buceo = (m_b, x, z, reboto)
+            penal = 0.0 if en_pista else 10.0
+            t_cost = (d_cuerpo / v_jug) - t + penal
+            if carrera is None or t_cost < carrera[0]:
+                carrera = (t_cost, x, z, reboto)
 
+    if mejor_buceo is not None:
+        return (mejor_buceo[1], mejor_buceo[2], mejor_buceo[3])
     if carrera is not None:
         return (carrera[1], carrera[2], carrera[3])
     return None
