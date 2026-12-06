@@ -69,16 +69,23 @@ def actualizar_audio(p: Partido, audio_mgr: AudioManager | None, state: dict | N
     if not audio_mgr or not p or not state:
         return
 
-    # Impacto de raqueta en la pelota (cada golpe sin excepcion, con modulacion de pitch segun potencia)
+    if p.estado in (Estado.ESPERA_SAQUE, Estado.SAQUE):
+        state['golpes_en_punto'] = 0
+
+    # Impacto de raqueta en la pelota (variante ROM + potencia)
     if p.golpes_totales != state['golpes_totales']:
         state['golpes_totales'] = p.golpes_totales
+        state['golpes_en_punto'] = state.get('golpes_en_punto', 0) + 1
         sh = p.ultimo_golpe if p.ultimo_golpe else {}
         vel = float(sh.get('speed', 25.0)) if isinstance(sh, dict) else getattr(sh, 'speed', 25.0)
+        fam = str(sh.get('family', '') if isinstance(sh, dict) else getattr(sh, 'family', ''))
         p_scale = max(0.78, min(1.20, 0.80 + (vel - 15.0) / (37.0 - 15.0) * 0.35))
-        audio_mgr.reproducir_impacto(p_scale)
+        audio_mgr.reproducir_impacto(p_scale, fam, vel)
 
-    # Rebote de la pelota en la pista (sample 26 original del ROM)
-    b_bounces = p.ball.bounces if p.ball else 0
+    b_obj = p.ball.ball if (p.ball and hasattr(p.ball, 'ball')) else p.ball
+
+    # Rebote de la pelota en la pista (per-court: arena playa, eco resort, estandar)
+    b_bounces = b_obj.bounces if b_obj else 0
     if b_bounces > state['bounces']:
         state['bounces'] = b_bounces
         p_rebote = 1.0 + (float(b_bounces - 1) * 0.04)
@@ -87,24 +94,18 @@ def actualizar_audio(p: Partido, audio_mgr: AudioManager | None, state: dict | N
         state['bounces'] = 0
 
     # Toque con la red (cinta o malla)
-    n_taps = p.ball.net_tap if p.ball else 0
+    n_taps = b_obj.net_tap if b_obj else 0
     if n_taps > state.get('net_tap', 0):
         state['net_tap'] = n_taps
-        audio_mgr.reproducir_rebote(0.75)
+        audio_mgr.reproducir_red()
     elif n_taps == 0:
         state['net_tap'] = 0
 
-    # Limites/accidentes del terreno ($7E:9000): muro, agua, risco
+    # Limites/accidentes del terreno ($7E:9000): muro, agua, risco, acantilado
     t_seq = getattr(p, 'terreno_sfx_seq', 0)
     if t_seq != state.get('terreno_sfx_seq', 0):
         state['terreno_sfx_seq'] = t_seq
-        t_tipo = getattr(p, 'terreno_sfx_tipo', '')
-        if t_tipo == 'wall':
-            audio_mgr.reproducir_rebote(1.18)
-        elif t_tipo == 'rock':
-            audio_mgr.reproducir_rebote(0.65)
-        elif t_tipo == 'water':
-            audio_mgr.reproducir_rebote(0.55)
+        audio_mgr.reproducir_terreno(getattr(p, 'terreno_sfx_tipo', ''))
 
     # Bote previo al saque en la mano del jugador
     pica_seq = sum(getattr(j, 'pica_sfx_seq', 0) for j in p.jugadores)
@@ -121,21 +122,42 @@ def actualizar_audio(p: Partido, audio_mgr: AudioManager | None, state: dict | N
     if golpe_seq > prev_golpe:
         state['golpe_sfx_seq'] = golpe_seq
         golpe_caida = any(getattr(j, 'golpe_t', 0.0) > 0.0 and getattr(j, 'golpe_sfx_tipo', '') == 'caida' for j in p.jugadores)
-        audio_mgr.reproducir_golpe_cuerpo(golpe_caida)
+        golpe_mujer = any(getattr(j, 'golpe_t', 0.0) > 0.0 and getattr(j.ch, 'sex', 1) == 0 for j in p.jugadores)
+        audio_mgr.reproducir_golpe_cuerpo(golpe_caida, golpe_mujer)
     elif golpe_seq < prev_golpe:
         state['golpe_sfx_seq'] = golpe_seq
 
-    # Llamada o silbato del arbitro (FAULT, OUT, NET, FINAL SET, etc.)
+    # Llamada o silbato del arbitro (FAULT, OUT, NET->Let!, FINAL SET, etc.)
+    an_llamado = False
     if p.ref and p.ref.anuncios_totales != state.get('anuncios_totales', 0):
         state['anuncios_totales'] = p.ref.anuncios_totales
-        audio_mgr.reproducir_arbitro()
+        an_llamado = True
+        audio_mgr.reproducir_arbitro(p.ref.call)
 
-    # Ovacion / aplauso del publico al terminar un punto
+    # Al cerrar cada punto (sin jingle de victoria): voz del tanteo ROM y aplauso exterior en rallies largos
     if p.estado == Estado.PUNTO and state['estado'] != Estado.PUNTO:
-        audio_mgr.reproducir_publico()
+        srv_eq = p.jugadores[p.serve_index].equipo if len(p.jugadores) > p.serve_index else 0
+        rec_eq = 1 - srv_eq
+        pts_srv = p.equipos[srv_eq].puntos_set
+        pts_rec = p.equipos[rec_eq].puntos_set
+        fin_juego = (not p.tiebreak) and ((pts_srv >= 4 and pts_srv - pts_rec >= 2) or (pts_rec >= 4 and pts_rec - pts_srv >= 2))
+        fin_set = False
+        fin_match = False
+        if fin_juego:
+            eq_g = srv_eq if pts_srv > pts_rec else rec_eq
+            jg = p.equipos[eq_g].juegos + 1
+            jo = p.equipos[1 - eq_g].juegos
+            fin_set = (jg >= 6 and jg - jo >= 2)
+            fin_match = fin_set and ((p.equipos[eq_g].sets_ganados + 1) >= p.sets_a_ganar)
+        if not fin_match:
+            audio_mgr.reproducir_voz_marcador(pts_srv, pts_rec, p.tiebreak, fin_juego, fin_set, 0.42 if an_llamado else 0.0)
+        if state.get('golpes_en_punto', 0) >= 4 and p.court_def['key'] in ('hard', 'clay', 'grass', 'night'):
+            audio_mgr.reproducir_publico()
 
-    # Jingle de victoria al terminar el partido
+    # Sin sonido de victoria por cada punto. El jingle de victoria suena
+    # unicamente al terminar el partido (FIN_PARTIDO).
     if p.estado == Estado.FIN_PARTIDO and state['estado'] != Estado.FIN_PARTIDO:
+        audio_mgr.detener_ambiente()
         audio_mgr.reproducir_jingle_victoria()
 
     state['estado'] = p.estado
@@ -179,6 +201,8 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
         p.update(1 / FPS)
         sprites.actualizar_efectos(p)
         actualizar_audio(p, audio_mgr, audio_state)
+        if audio_mgr:
+            audio_mgr.actualizar_ambiente(1 / FPS, p.estado != Estado.FIN_PARTIDO)
 
     dt = 1 / FPS
     sprites.actualizar_animaciones(dt)
@@ -367,7 +391,7 @@ def main():
     font_grande = pygame.font.SysFont('consolas', 46, bold=True)
     hud = HUD(fuente)
     audio_mgr = AudioManager()
-    audio_state = {'golpes_totales': 0, 'anuncios_totales': 0, 'bounces': 0, 'net_tap': 0, 'estado': -1, 'terreno_sfx_seq': 0, 'pica_sfx_seq': 0, 'golpe_sfx_seq': 0}
+    audio_state = {'golpes_totales': 0, 'golpes_en_punto': 0, 'anuncios_totales': 0, 'bounces': 0, 'net_tap': 0, 'estado': -1, 'terreno_sfx_seq': 0, 'pica_sfx_seq': 0, 'golpe_sfx_seq': 0}
 
     # --autoplay / --dobles / --pista=clave: arrancar sin pasar por el menu.
     # Sirve para ver una demostracion y para hacer capturas de prueba sin
@@ -390,6 +414,7 @@ def main():
 
     audio_mgr.reproducir_jingle_partido()
     p = nueva_partida(**cfg)
+    audio_mgr.configurar_cancha(p.court_def['key'])
     cam = Camera(W, H)
     if paneo:
         cam.arranque_activo = True
