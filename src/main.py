@@ -33,6 +33,11 @@ from src.audio.audio_manager import AudioManager
 
 W, H = 800, 600
 FPS = 60
+# El reloj de la partida va un 10 % mas lento (match.VELOCIDAD_JUEGO): se
+# dibujan 54 frames por segundo y cada uno avanza un frame ROM de 1/60.  La
+# fisica por frame no cambia; el juego entero tarda un 10 % mas.  Espejo de
+# match.gd::VELOCIDAD_JUEGO.
+FPS_JUEGO = max(1, round(FPS * match.VELOCIDAD_JUEGO))
 VER = '0.1.0'
 
 
@@ -491,7 +496,7 @@ def main():
             s = font_grande.render('PAUSA', True, (250, 240, 200))
             screen.blit(s, (W // 2 - s.get_width() // 2, H // 2 - 30))
             pygame.display.flip()
-        clock.tick(FPS)
+        clock.tick(FPS_JUEGO)
 
 
 if __name__ == '__main__':

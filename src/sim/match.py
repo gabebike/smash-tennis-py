@@ -33,6 +33,20 @@ GRAVEDADES_ROM = [
     (34.0, 34.0), (54.0, 54.0), (61.0, 61.0), (75.0, 75.0),
 ]
 
+# --- RELOJ DE PRESENTACION ------------------------------------------------
+#
+# VELOCIDAD GENERAL DEL JUEGO pedida: 0.9 = un 10 % mas lento.
+#
+# NO se toca dt ni ninguna magnitud de la fisica: cada Partido.update() sigue
+# avanzando EXACTAMENTE un frame del ROM (1/60) y la paridad 1:1 del sim/ no
+# cambia.  Lo que baja es cuantos pasos se ejecutan por segundo de reloj real:
+# 60 -> 54.  Asi pelota, jugadores, animaciones y tiempos tardan un 10 % mas
+# sin que ni un solo frame deje de ser el del original.
+#
+# Espejo de match.gd::VELOCIDAD_JUEGO (alli lo aplica Engine.time_scale, porque
+# el bucle de Godot acumula delta real contra DT=1/60).
+VELOCIDAD_JUEGO = 0.9
+
 
 class Estado(Enum):
     ESPERA_SAQUE = 'espera_saque'
