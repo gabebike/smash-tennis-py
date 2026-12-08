@@ -184,6 +184,10 @@ class Player:
         self.bucle_swing = 0.0
         self.dive_t = 0.0
         self.dive_flip = False
+        self.dive_pend_boton = 'A'
+        self.dive_pend_dir = -999.0
+        self.dive_pend_pot = 1.0
+        self.dive_pend_obj = None
         self.caido = 0.0
         self.swing_buffer = 0.0
         self.buffer_boton = 'A'
@@ -210,6 +214,7 @@ class Player:
         self.amort_pot = 1.0
         self.amort_obj = None
         self.buffer_pot = 1.0
+        self.buffer_obj = None
         self._saque_lado_x = 1.0
         self.ultimo_fue_alcance = False
         self.golpe_tipo = ''
@@ -219,6 +224,12 @@ class Player:
         self.golpe_sfx_seq = 0
         self.golpe_sfx_tipo = ''
         self.dir_actual = 0.0
+        # Entrada viva de la cruceta (D-pad) para la modulacion de potencia
+        # del golpe humano: es el $1094 del ROM en el frame de contacto.
+        # main.py la escribe cada frame (tambien 0 al soltar); la IA la deja
+        # a 0 y match.golpear() no la aplica a los no humanos.
+        self.entrada_mx = 0.0
+        self.entrada_mz = 0.0
         self.dibujar_dpad = 0.0
         self.puntos = 0
         # profundidad objetivo (m pasada la red) del ULTIMO _apuntar():
@@ -316,6 +327,17 @@ class Player:
         if self.bucle_swing > 0:
             self.bucle_swing -= dt
         if self.dive_t > 0:
+            if not self.swing_conecto and self.dive_t >= 0.16 and not self.sacando and partido.estado.name == 'RALLY':
+                bd = partido.ball.ball
+                if self.puede_alcanzar(bd.x, bd.z, bd.y):
+                    ok_mid = self._ejecutar_contacto(partido, self.dive_pend_boton, self.dive_pend_dir,
+                                                     self.dive_pend_pot, self.dive_pend_obj, 0.5)
+                    self.swing_conecto = ok_mid
+                    if ok_mid:
+                        self.swing_t = SWING_FOLLOW_DUR
+                        self.swing_dur = SWING_FOLLOW_DUR
+                        self.swing_el = 0.0
+                        self.bucle_swing = 0.22
             self.dive_t -= dt
             if self.dive_t <= 0:
                 # 0,70 s = los 42 frames MEDIDOS del ROM para "Levantarse
@@ -339,7 +361,8 @@ class Player:
                         partido, self.buffer_boton, self.buffer_dir, self.buffer_pot):
                     self.swing_buffer = 0.0
             else:
-                self.swing_buffer = 0.0
+                if self.intentar_golpe(partido, self.buffer_boton, self.buffer_dir, self.buffer_pot, self.buffer_obj):
+                    self.swing_buffer = 0.0
         # GOLPE AMORTIZADO (ver AMORT_BUCEO): si mientras se corre hacia la
         # pelota esta entra en alcance de pie, se dispara el swing de pie al
         # instante (en vez de esperar a que pase de largo con dot > 0).  Solo
@@ -730,6 +753,50 @@ class Player:
                 self.bucle_swing = 0.22
                 return ok
             return False
+        if self.humano and not self.sacando and partido.estado.name == 'RALLY':
+            alcance_pie = ALCANCE_RAQUETA + RADIO_CUERPO
+            bz_rel = (b.z - self.z) * float(self.lado)
+            ball_ok = (b.vz * float(self.lado) > -4.0) and bz_rel >= -0.75 and (
+                (0.15 <= b.y <= 1.65) or (0.15 <= b.y + b.vy * 0.08 <= 1.65)
+            )
+            if ball_ok:
+                wu = SWING_WINDUP_RAPIDO if abs(b.z) < 3.4 else SWING_WINDUP_FONDO
+                d_wu = math.hypot((b.x + b.vx * wu) - self.x, (b.z + b.vz * wu) - self.z)
+                d_wu2 = math.hypot((b.x + b.vx * (wu + 0.03)) - self.x, (b.z + b.vz * (wu + 0.03)) - self.z)
+                pie_conecta = (d <= alcance_pie and min(d_wu, d_wu2) <= alcance_pie) or (d > alcance_pie and min(d_wu, d_wu2) <= alcance_pie)
+                dive_cerca = (1.10 <= d <= alcance_max and not pie_conecta)
+                dive_entrante = False
+                tx, tz = b.x, b.z
+                if not dive_cerca and d > alcance_max:
+                    for tp in (0.06, 0.12):
+                        px = b.x + b.vx * tp
+                        pz = b.z + b.vz * tp
+                        dp = math.hypot(px - self.x, pz - self.z)
+                        dp_w = math.hypot((b.x + b.vx * (tp + wu)) - self.x, (b.z + b.vz * (tp + wu)) - self.z)
+                        if 1.05 <= dp <= alcance_max and dp_w > alcance_pie and (pz - self.z) * float(self.lado) >= -0.75:
+                            dive_entrante = True
+                            tx, tz = px, pz
+                            break
+                elif dive_cerca:
+                    tx = b.x + b.vx * 0.04
+                    tz = b.z + b.vz * 0.04
+                if dive_cerca or dive_entrante:
+                    self.buceo_pend = False
+                    self.dive_pend_boton = boton
+                    self.dive_pend_dir = dir_entrada
+                    self.dive_pend_pot = potencia_extra
+                    self.dive_pend_obj = obj
+                    self.bucear(tx, tz)
+                    if self.puede_alcanzar(b.x, b.z, b.y):
+                        ok_h = self._ejecutar_contacto(partido, boton, dir_entrada, potencia_extra, obj, 0.5)
+                        self.swing_conecto = ok_h
+                        if ok_h:
+                            self.swing_t = SWING_FOLLOW_DUR
+                            self.swing_dur = SWING_FOLLOW_DUR
+                            self.swing_el = 0.0
+                            self.bucle_swing = 0.22
+                        return ok_h
+                    return True
         if not self.sacando and not self.puede_alcanzar(b.x, b.z, b.y):
             dot_aprox = (b.x - self.x) * b.vx + (b.z - self.z) * b.vz
             acercando = (not self.humano) or ((b.vz * float(self.lado) > 0.2 or b.speed() < 6.0) and dot_aprox < 0.0)

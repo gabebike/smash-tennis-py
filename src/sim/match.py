@@ -125,8 +125,9 @@ class Partido:
         # equipos
         if not chars:
             chars = []
+        n_act = max(20, characters.cantidad())
         while len(chars) < (4 if self.dobles else 2):
-            chars.append(self.rng.randi_range(0, 19))
+            chars.append(self.rng.randi_range(0, n_act - 1))
         self.equipos = [Equipo(), Equipo()]
         self._asignar_players(chars[:4 if self.dobles else 2])
 
@@ -445,17 +446,24 @@ class Partido:
         alt_rel = b.y - 1.0
         cerca_red = abs(b.z) < 3.4
         tras_red = (b.z * jugador.lado) < 0
-        diestro = (jugador.arm == 1)
-        dx_rel = (b.x - jugador.x) * float(jugador.lado)
-        if dx_rel * (1 if diestro else -1) < 0:
-            diestro = not diestro
+        es_forehand = ((b.x - jugador.x) * float(jugador.lado) * (1.0 if jugador.arm == 1 else -1.0)) >= 0.0
 
-        idx = shots.elegir_indice(alt_rel, tras_red, diestro, boton,
+        idx = shots.elegir_indice(alt_rel, tras_red, es_forehand, boton,
                                   jugador.sacando, cerca_red or (abs(b.z) < 7.2 and alt_rel > 0.45))
         sh = shots.shot(idx)
         self.ultimo_golpe = sh
         self.golpes_totales += 1
         self.ultimo_jugador = jugador.idx
+
+        j_idx = int(getattr(jugador.ch, 'idx', jugador.idx))
+        base_pot = -1.0
+        if 0 <= j_idx < shots.ROM_BLOQUES_JUGABLES:
+            from . import characters as _chars
+            base_ch = _chars._get_rom_char(j_idx)
+            base_pot = float(base_ch.serve if jugador.sacando else base_ch.power)
+        rom_sh = shots.rom_shot_para_personaje(
+            idx, jugador.ch, b.y, abs(jugador.z),
+            abs(b.x - jugador.x), boton, jugador.sacando, base_pot)
 
         # --- direccion
         #
@@ -496,31 +504,20 @@ class Partido:
         # rapidos se salgan de pista: con +-12%, el H-VOLLEY caia entre -11.99
         # y -12.47 m y la linea de fondo esta en -11.885. Con +-6% entra
         # siempre. diag_tabla.py prueba los tres extremos.
-        pot_val = jugador.ch.serve if jugador.sacando else jugador.ch.power
-        fuerza = 0.82 + 0.38 * ((pot_val - 0.70) / 0.28)
-        sp = sh.speed * fuerza * self.surface.speed_mul * potencia_extra
-        if b.speed() > 34:
-            sp *= 0.82          # si venia muy rapido, sale mas lento
+        sp = float(rom_sh['speed']) * self.surface.speed_mul * potencia_extra
+        if b.speed() > 38:
+            sp *= 0.88          # absorber ligeramente pelotas muy rapidas
 
-        # --- ELEVACION: velocidad vertical, no angulo
-        #
-        # El prototipo fija una vz ABSOLUTA por tipo de golpe (3.5 px/frame al
-        # primer golpe, 5.5 en los de fondo), no un angulo. Aqui igual: sh.vz
-        # es esa vz en m/s y el angulo sale de atan2(vz, velocidad horizontal).
-        #
-        # Con g del juego (32 m/s^2) y vz de 14.5 m/s, el golpe de fondo sale a
-        # unos 28 grados y recorre 18 m. Con g de la Tierra (9.81) el mismo
-        # angulo recorre 53 m: se va siempre de largo, y por eso los angulos
-        # viejos eran de 3-7 grados, que es una pelota plana que se queda a
-        # medio campo.
-        vz_salida = sh.vz
-        if boton == 'X':
-            vz_salida = max(vz_salida, 11.2)
-            sp *= 0.75
-        elif boton == 'B' and potencia_extra <= 0.92:
+        # --- ELEVACION: velocidad vertical desde tabla ROM del personaje
+        vz_salida = float(rom_sh['vz'])
+        rom_tipo = str(rom_sh['tipo'])
+        if boton == 'X' and rom_tipo not in ('smash', 'strobo'):
+            vz_salida = max(vz_salida, 12.0)
+        elif boton == 'B' and potencia_extra <= 0.92 and not jugador.sacando and rom_tipo not in ('smash', 'strobo'):
             sp *= 0.70
             vz_salida = max(vz_salida * 0.85, 4.5)
         la = math.atan2(vz_salida, max(4.0, sp))
+        sp = math.hypot(sp, vz_salida)
 
 # --- levantar el golpe si el jugador esta cerca de la red.
         #
@@ -589,9 +586,23 @@ class Partido:
         self.rally = min(1.30, self.rally * 1.035)
         sp *= self.rally
 
-        g_par = GRAVEDADES_ROM[idx % 24]
-        g1 = min(48.0, max(16.0, g_par[0] * (court.G_JUEGO / 32.0)))
-        g2 = min(48.0, max(16.0, g_par[1] * (court.G_JUEGO / 32.0)))
+        # --- MODULACION DE POTENCIA POR DIRECCION ($1422, $B3C1..$B421)
+        #
+        # El ROM escala la velocidad de PROFUNDIDAD ($1422) segun la cruceta
+        # en el contacto: 0,75 al avanzar hacia la red, 1,125 al retroceder
+        # y 1,25 al retroceder con $10B8 en [$10,$28) (idx 8..19).  NO toca
+        # la lateral ($141E) ni la vertical ($1426).  Aqui se calcula el
+        # factor y se aplica al final, solo a la componente z: el tope de
+        # alcance sigue calculando el golpe neutral (la IA no entra) y la
+        # modulacion no queda neutralizada por el tope.  Solo camino humano.
+        # Espejo de match.gd.
+        f_dir = 1.0
+        if jugador.humano and not jugador.sacando and not jugador.en_saque:
+            prod = float(getattr(jugador, 'entrada_mz', 0.0)) * float(jugador.lado)
+            f_dir = shots.factor_potencia(idx, prod < -0.25, prod > 0.25)
+
+        g1 = float(rom_sh['g1']) * (court.G_JUEGO / 32.0)
+        g2 = float(rom_sh['g2']) * (court.G_JUEGO / 32.0)
 
         # GOLPE CON OBJETIVO DEL MANDO (la persona, ver intentar_golpe):
         # se lee aqui arriba porque el arrastre de impacto y la guarda de
@@ -641,7 +652,7 @@ class Partido:
                 g_ef = g1
                 vy_nec = vy_necesaria_red(
                     court.net_top_at(x_red) + 0.38, b.y, t_red, g1, g2,
-                    con_obj)
+                    con_obj or jugador.sacando)
                 vy_fin = vy_nec - vy_in * 0.18
                 if vy_fin > 0:
                     if vy_fin > sp * 0.77:
@@ -725,7 +736,7 @@ class Partido:
                     t_n = d_t_n / vh_n
                     vy_nec_n = vy_necesaria_red(
                         court.net_top_at(x_red_n) + 0.38, b.y, t_n, g1,
-                        g2, con_obj)
+                        g2, con_obj or jugador.sacando)
                     lanz_n = nuevo_sp * math.sin(la) + vy_in * 0.18
                     sp = nuevo_sp
                     if vy_nec_n > 0.0 and lanz_n < vy_nec_n:
@@ -747,10 +758,12 @@ class Partido:
             b.z = r_impacto[2] * 0.65 + b.z * 0.35
 
         b.vx = ux * sp * math.cos(la)
-        b.vz = uz * sp * math.cos(la)
+        # $1422: la profundidad se modula por la direccion; $141E (lateral)
+        # y $1426 (vertical) quedan como estaban.  f_dir = 1.0 para la IA y
+        # para el saque.  Espejo de match.gd.
+        b.vz = uz * sp * math.cos(la) * f_dir
         b.vy = sp * math.sin(la) + b.vy * 0.18
-        spin_signo = -1.0 if boton == 'B' else 1.0
-        b.spin = spin_signo * abs(sh.spin) * (0.75 + 0.50 * (jugador.ch.spin - 0.75) / 0.20)
+        b.spin = float(rom_sh['spin'])
         b.g1 = g1
         b.g2 = g2
         b.flag_saque_picado = (idx in (20, 21, 22, 23))

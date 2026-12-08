@@ -23,7 +23,7 @@ import pygame
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.ui.menu import ejecutar_menu
-from src.sim import court, shots, characters, referee, match
+from src.sim import court, shots, characters, referee, match, controls
 from src.sim.match import Partido, Estado
 from src.render import sprites
 from src.render.camera import Camera
@@ -182,21 +182,24 @@ def jugar_pantalla(screen, clock, p: Partido, cam: Camera, hud: HUD,
     humanos = [j for j in p.jugadores if j.humano]
     solo_uno = len(humanos) <= 1
     b = p.ball.ball
+    # La modulacion de potencia por direccion lee la cruceta VIVA en el
+    # contacto: si la camara panea o el jugador esta caido, queda neutral.
+    for jh in humanos[:2]:
+        jh.entrada_mx = 0.0
+        jh.entrada_mz = 0.0
     if not cam.paneo_arranque_activo():
         for idx_h, jh in enumerate(humanos[:2]):
             if jh.caido > 0:
                 continue
-            if idx_h == 0:
-                dx = int(bool(teclas[pygame.K_d])) - int(bool(teclas[pygame.K_a] or teclas[pygame.K_q]))
-                dz = int(bool(teclas[pygame.K_s])) - int(bool(teclas[pygame.K_w]))
-                if solo_uno:
-                    dx += int(bool(teclas[pygame.K_RIGHT])) - int(bool(teclas[pygame.K_LEFT]))
-                    dz += int(bool(teclas[pygame.K_DOWN])) - int(bool(teclas[pygame.K_UP]))
-            else:
-                dx = int(bool(teclas[pygame.K_RIGHT])) - int(bool(teclas[pygame.K_LEFT]))
-                dz = int(bool(teclas[pygame.K_DOWN])) - int(bool(teclas[pygame.K_UP]))
+            dx, dz = controls.eje_jugador(1 if idx_h == 0 else 2, teclas)
+            if idx_h == 0 and solo_uno:
+                dx2, dz2 = controls.eje_jugador(2, teclas)
+                dx += dx2
+                dz += dz2
             dx = max(-1, min(1, dx))
             dz = max(-1, min(1, dz))
+            jh.entrada_mx = float(dx)
+            jh.entrada_mz = float(dz)
             if dx or dz:
                 if not (jh.en_saque and jh.pica_t > 0.0):
                     jh.mover(dx, dz, p)
@@ -389,6 +392,8 @@ def menu(screen, clock, fuente, font_grande):
 
 def main():
     pygame.init()
+    controls.cargar_custom()
+    controls.inicializar_pads()
     pygame.display.set_caption(f'Smash Tennis clone {VER}')
     screen = pygame.display.set_mode((W, H))
     clock = pygame.time.Clock()
@@ -445,49 +450,43 @@ def main():
             if e.type == pygame.QUIT:
                 pygame.quit()
                 return
+            if controls.es_evento_hotplug(e):
+                controls.sincronizar_pads()
+                continue
             if e.type == pygame.KEYDOWN:
                 if e.key == pygame.K_ESCAPE:
                     pygame.quit()
                     return
                 if e.key == pygame.K_F1:
                     pausa = not pausa
-                if cam.paneo_arranque_activo():
-                    continue
+            if cam.paneo_arranque_activo():
+                continue
+            tok = controls.normalizar_evento_entrada(e)
+            if tok and tok["tipo"] != "esc":
                 humanos = [j for j in p.jugadores if j.humano]
                 solo_uno = len(humanos) <= 1
                 teclas = pygame.key.get_pressed()
                 if len(humanos) >= 1:
                     pj = humanos[0]
-                    p1_abajo = e.key == pygame.K_s or (solo_uno and e.key == pygame.K_DOWN)
+                    p1_abajo = controls.coincide_accion_token("p1_abajo", tok) or (solo_uno and controls.coincide_accion_token("p2_abajo", tok))
                     if p1_abajo and p.estado == Estado.ESPERA_SAQUE and pj.en_saque and pj.pica_t <= 0.0:
                         pj.iniciar_bote_saque(p)
-                    shot_btn = None
-                    if e.key in (pygame.K_j, pygame.K_SPACE) or (solo_uno and e.key == pygame.K_z):
-                        shot_btn = 'A'
-                    elif e.key == pygame.K_k or (solo_uno and e.key == pygame.K_x):
-                        shot_btn = 'B'
-                    elif e.key == pygame.K_l or (solo_uno and e.key == pygame.K_c):
-                        shot_btn = 'X'
-                    elif solo_uno and e.key == pygame.K_TAB:
-                        shot_btn = 'A'
+                    shot_btn = controls.accion_disparo_token(tok, 1)
+                    if shot_btn is None and solo_uno:
+                        shot_btn = controls.accion_disparo_token(tok, 2)
                     if shot_btn is not None:
-                        mx1 = int(bool(teclas[pygame.K_d])) - int(bool(teclas[pygame.K_a] or teclas[pygame.K_q]))
+                        mx1, _ = controls.eje_jugador(1, teclas)
                         if solo_uno:
-                            mx1 += int(bool(teclas[pygame.K_RIGHT])) - int(bool(teclas[pygame.K_LEFT]))
+                            mx1_extra, _ = controls.eje_jugador(2, teclas)
+                            mx1 += mx1_extra
                         _disparar_tecla(pj, shot_btn, max(-1, min(1, mx1)))
                 if len(humanos) >= 2:
                     p2j = humanos[1]
-                    if e.key == pygame.K_DOWN and p.estado == Estado.ESPERA_SAQUE and p2j.en_saque and p2j.pica_t <= 0.0:
+                    if controls.coincide_accion_token("p2_abajo", tok) and p.estado == Estado.ESPERA_SAQUE and p2j.en_saque and p2j.pica_t <= 0.0:
                         p2j.iniciar_bote_saque(p)
-                    btn2 = None
-                    if e.key in (pygame.K_TAB, pygame.K_z, pygame.K_RSHIFT, pygame.K_RETURN):
-                        btn2 = 'A'
-                    elif e.key == pygame.K_x:
-                        btn2 = 'B'
-                    elif e.key == pygame.K_c:
-                        btn2 = 'X'
+                    btn2 = controls.accion_disparo_token(tok, 2)
                     if btn2 is not None:
-                        mx2 = int(bool(teclas[pygame.K_RIGHT])) - int(bool(teclas[pygame.K_LEFT]))
+                        mx2, _ = controls.eje_jugador(2, teclas)
                         _disparar_tecla(p2j, btn2, mx2)
 
         if not pausa:

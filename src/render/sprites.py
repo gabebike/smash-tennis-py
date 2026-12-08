@@ -1571,8 +1571,9 @@ def sprite_jugador(ch, alto_px: float) -> Surface:
     bloque((58, 48, 42), -2.4, -0.5, -1.0, 0.0)
     bloque((58, 48, 42), 0.5, 2.4, -1.0, 0.0)
 
-    # --- pantaloncillo blanco
-    bloque((244, 244, 248), -3.0, 3.0, -8.5, -5.0)
+    # --- pantaloncillo blanco / personalizado
+    sh_c = _d(getattr(ch, 'shorts', ()) or (244, 244, 248))
+    bloque(sh_c, -3.0, 3.0, -8.5, -5.0)
 
     # --- torso con polo
     bloque(shirt, -3.2, 3.2, -14.5, -7.5)
@@ -1947,73 +1948,21 @@ def _frame_animacion(j, lado: str, partido) -> list:
 
 
 def _paletizar_atlas(src_surf: pygame.Surface, ch) -> pygame.Surface:
-    idx = getattr(ch, "idx", 0) if not isinstance(ch, dict) else ch.get("idx", 0)
-    pal = characters.PALETAS_ROM.get(idx, characters.PALETAS_ROM[0])
-    p_shirt = pal["shirt"]
-    p_hair = pal["hair"]
-    p_skin = pal["skin"]
-    p_shorts = pal["shorts"]
-
-    s0, s1, s2 = p_shirt[0], p_shirt[1], p_shirt[2]
-    h0, h1, h2 = p_hair[0], p_hair[1], p_hair[2]
-    k0, k1, k2, k3 = p_skin[0], p_skin[1], p_skin[2], p_skin[3]
-    sh0, sh1, sh2, sh3 = p_shorts[0], p_shorts[1], p_shorts[2], p_shorts[3]
-
-    swapped = src_surf.copy()
-    px = pygame.PixelArray(swapped)
-
-    # Camiseta cerca (base rojo)
-    px.replace((198, 0, 0), s0)
-    px.replace((165, 0, 0), s1)
-    px.replace((132, 0, 0), s2)
-
-    # Camiseta lejos (anim_atlas: 206,41,16 y 165,41,16)
-    px.replace((206, 41, 16), s0)
-    px.replace((165, 41, 16), s1)
-
-    # Pelo cerca (base azul)
-    px.replace((66, 123, 189), h0)
-    px.replace((24, 90, 140), h1)
-    px.replace((24, 57, 115), h2)
-    px.replace((16, 16, 66), h2)
-
-    # Pelo lejos (anim_atlas: 189,173,0 / 165,132,107 / 107,66,0)
-    px.replace((189, 173, 0), h0)
-    px.replace((165, 132, 107), h1)
-    px.replace((107, 66, 0), h2)
-
-    # Tono de piel (4 tonos de la ROM SNES)
-    px.replace((239, 173, 99), k0)
-    px.replace((206, 140, 66), k1)
-    px.replace((181, 115, 41), k2)
-    px.replace((148, 90, 24), k3)
-
-    # Pantaloncillo / falda lejos (anim_atlas: 41,41,99)
-    px.replace((41, 41, 99), sh1)
-
-    if sh0 != (255, 255, 255):
-        px.replace((255, 255, 255), sh0)
-        px.replace((231, 231, 231), sh0)
-        px.replace((214, 214, 214), sh1)
-        px.replace((165, 165, 165), sh2)
-        px.replace((115, 115, 115), sh3)
-
-    del px
-    return swapped
+    return characters.aplicar_rasgos_superficie(src_surf, ch, lado=None, forzar_rasgos=False)
 
 
 def _obtener_atlas_personaje(ch):
     global _atlases_personajes, _anim_atlas
     if _anim_atlas is None:
         return None
-    idx = getattr(ch, "idx", 0) if not isinstance(ch, dict) else ch.get("idx", 0)
-    if idx in _atlases_personajes:
-        return _atlases_personajes[idx]
-    if idx == 0:
-        _atlases_personajes[0] = _anim_atlas
+    clave = characters.paleta_clave(ch)
+    if clave in _atlases_personajes:
+        return _atlases_personajes[clave]
+    if characters.es_apariencia_rom_base(ch) and clave.startswith("0_c60000_427bbd_efad63_ffffff_"):
+        _atlases_personajes[clave] = _anim_atlas
         return _anim_atlas
     swapped = _paletizar_atlas(_anim_atlas, ch)
-    _atlases_personajes[idx] = swapped
+    _atlases_personajes[clave] = swapped
     return swapped
 
 

@@ -264,28 +264,150 @@ def elegir_indice(altura_rel: float, tras_red: bool, diestro: bool,
     en_saque     estamos en la secuencia de saque
     cerca_red    el jugador esta cerca de la red
     """
+    # Dentro de cada familia (SENSYU/KYOUTUU/VOLLEY(L)/L-VOLLEY/H-VOLLEY):
+    #   +0 FORE-A, +1 FORE-B, +2 BACK-A, +3 BACK-B.
+    sub = (0 if diestro else 2) + (1 if boton == 'B' else 0)
     if en_saque:
         if boton in ('A', 'Y'):
-            return 22 if not cerca_red else 20
-        return 23 if not cerca_red else 21
+            return 20 if cerca_red else 22
+        return 21 if cerca_red else 23
 
     if cerca_red and altura_rel > 0.45:
         return 20 if diestro else 21
 
-    if cerca_red:
-        return 4 + (0 if diestro else 1)
-
     if boton == 'X':
-        return 16 + (0 if diestro else 1)
+        return 12 + (0 if diestro else 2)
 
-    if boton == 'B':
-        return 12 + (2 if diestro else 3)
+    if cerca_red:
+        if altura_rel < -0.35:
+            return 12 + sub
+        if altura_rel > 0.25:
+            return 16 + sub
+        return (8 + sub) if tras_red else (4 + sub)
 
-    if altura_rel < -0.30:
-        return 16 + (2 if diestro else 3)
-    if altura_rel < 0.75:
-        return 8 + (2 if diestro else 3) if tras_red else 8 + (0 if diestro else 1)
-    return 0 + (2 if diestro else 3) if tras_red else 0 + (0 if diestro else 1)
+    return 0 + sub
+
+
+# ----------------------------------------------------------------------
+# MODULACION DE POTENCIA POR DIRECCION ($01:B35F..$B421)
+# ----------------------------------------------------------------------
+# El ROM calcula la velocidad de PROFUNDIDAD $1422 como
+#
+#     P = (Spd * MODY / 256) * d2 / 256        ($80:8B49 y $80:8B65)
+#
+# y despues la modula segun la cruceta EN EL CONTACTO ($1094):
+#
+#     $10B8 >= $40 ................. neutral (1,0)
+#     $1094 & $0C00 == 0 ........... neutral (sin direccion de fondo)
+#     $1094 & $0C00 == $0C00 ....... neutral (las dos a la vez)
+#     adelante (hacia la red) ...... P - (P >> 2)  = 0,75
+#     atras (hacia el fondo) ....... P + (P >> 3)  = 1,125
+#     atras con $10B8 < $28 ........ P + (P >> 2)  = 1,25
+#
+# El bit que resta es 0x0400 si $106E&1==0 y 0x0800 si $106E&1==1: en los
+# dos casos es el que apunta a la RED (adelante).  El clon identifica
+# adelante/atras con el D-pad vivo (mx/mz) y el lado del jugador.
+#
+# En el clon $10B8 = 2*idx (rom_puntero), asi que [$10,$28) es idx 8..19
+# y el gate $10B8 >= $40 no se alcanza con los 24 golpes (idx <= 23).
+POT_ID_NEUTRAL = 0x40
+POT_ID_125_MIN = 0x10
+POT_ID_125_MAX = 0x28
+POT_FACTOR_ADELANTE = 0.75
+POT_FACTOR_ATRAS = 1.125
+POT_FACTOR_ATRAS_125 = 1.25
+
+
+def factor_potencia(idx: int, adelante: bool, atras: bool) -> float:
+    """Factor de $1422 segun la direccion en el contacto (ver arriba).
+
+    idx      indice del clon (0..23); el ROM usa $10B8 = 2*idx
+    adelante True si la cruceta apunta a la red
+    atras    True si apunta al fondo propio
+
+    Sin direccion (o con las dos) el ROM deja P intacta.  Espejo de
+    shots.gd::factor_potencia.
+    """
+    if adelante == atras:          # ninguna o las dos: neutral
+        return 1.0
+    rom_id = 2 * idx
+    if rom_id >= POT_ID_NEUTRAL:
+        return 1.0
+    if adelante:
+        return POT_FACTOR_ADELANTE
+    if POT_ID_125_MIN <= rom_id < POT_ID_125_MAX:
+        return POT_FACTOR_ATRAS_125
+    return POT_FACTOR_ATRAS
+
+
+# ----------------------------------------------------------------------
+# SELECCION DEL REGISTRO DE SAQUE ($01:8CEB) Y OBJETIVO $10D0 ($01:B19D)
+# ----------------------------------------------------------------------
+# $8CEB elige el offset $10B8 que despues consume $B061.  Entradas:
+#   $10,Y    altura de la pelota en el contacto (px)
+#   $102F,Y  profundidad del jugador (px)
+#   $108E,Y  boton: 0=A, 1=B, 2=X, 3=Y/ninguno ($90B5)
+#   $1094&0x30  L o R pulsado
+#
+#   altura >= $23:  $10B8 = $3C + ($108E&1)*2   sin L/R
+#                   $10B8 = $40 + ($108E&1)*2   con L/R
+#   altura <  $23:  zona X por $102F:
+#       fuera de [$D0,$128) ................ 0
+#       [$D0,$D8) o [$11C,$128) ........... 4
+#       [$D8,$11C) y altura <  $0E ........ $0C
+#       [$D8,$11C) y altura >= $0E ........ $10
+#       $10B8 = ($108E + X) << 1
+#
+# Con $10B8 = 2*idx la tabla $B061 es la misma que usa rom_puntero().
+SERVE_ALTURA_ALTA = 0x23
+SERVE_ALTURA_MEDIA = 0x0E
+SERVE_PROF_MIN = 0x00D0
+SERVE_PROF_MAX = 0x0128
+SERVE_PROF_BORDE_MIN = 0x00D8
+SERVE_PROF_BORDE_MAX = 0x011C
+
+# $B207: 32 palabras.  Grupo = 4*(char&1) + 8*dobles + 16*$1084 + dir.
+SERVE_B207 = (
+    0x00F0, 0x013C, 0x00C4, 0x0110,
+    0x00F0, 0x0148, 0x00B8, 0x0110,
+    0x00F0, 0x0158, 0x00A8, 0x0110,
+    0x00F0, 0x0166, 0x009A, 0x0110,
+    0x00F0, 0x0130, 0x00D0, 0x0110,
+    0x00F0, 0x0142, 0x00BE, 0x0110,
+    0x00F0, 0x014C, 0x00B4, 0x0110,
+    0x00F0, 0x015A, 0x00A6, 0x0110,
+)
+
+
+def registro_saque(altura_px: int, prof_px: int, boton_idx: int,
+                   lr: bool) -> int:
+    """Devuelve $10B8 (offset de byte en $B061) segun $01:8CEB.
+
+    Espejo de shots.gd::registro_saque.  altura_px y prof_px van en las
+    unidades del ROM; boton_idx 0=A, 1=B, 2=X, 3=Y.
+    """
+    boton_idx &= 3
+    if altura_px >= SERVE_ALTURA_ALTA:
+        base = 0x40 if lr else 0x3C
+        return base + (boton_idx & 1) * 2
+    if prof_px < SERVE_PROF_MIN or prof_px >= SERVE_PROF_MAX:
+        zona = 0x00
+    elif prof_px < SERVE_PROF_BORDE_MIN or prof_px >= SERVE_PROF_BORDE_MAX:
+        zona = 0x04
+    else:
+        # La zona central es $0C o $10 segun la altura, no la altura misma.
+        zona = 0x10 if altura_px >= SERVE_ALTURA_MEDIA else 0x0C
+    return (boton_idx + zona) << 1
+
+
+def objetivo_saque_x(ball_x: int, grupo: int) -> int:
+    """Devuelve $10D0 segun $01:B19D..$B1E5.
+
+    base = ($142B >> 2) - 0x40 + $B207[grupo]; el ajuste $B247 solo se
+    aplica con $10B8 < $10 o $28 <= $10B8 < $30 y con $1088=7 vale 0, asi
+    que el saque no lleva ajuste extra (ver HALLAZGOS 45).
+    """
+    return ((ball_x & 0xFFFF) >> 2) - 0x40 + SERVE_B207[grupo & 31]
 
 
 # ----------------------------------------------------------------------
@@ -489,3 +611,131 @@ def rom_vx(dx: int, t: int, slot_x: int | None = None,
     if d2 < 0x1000:
         vx = (vx * (d2 >> 4)) >> 8
     return -vx if dx < 0 else vx
+
+
+ROM_ESCALA_SPD = 0.52
+ROM_ESCALA_SAQUE = 0.38
+ROM_G_MIN = 12.0
+ROM_G_MAX = 75.0
+_ROM_TABLA_BYTES: bytes | None = None
+
+
+def _rom_bytes() -> bytes:
+    global _ROM_TABLA_BYTES
+    if _ROM_TABLA_BYTES is None:
+        _ROM_TABLA_BYTES = bytes.fromhex(ROM_TABLA_HEX)
+    return _ROM_TABLA_BYTES
+
+
+def rom_puede_bucear(ch_idx: int) -> bool:
+    if ch_idx < 0 or ch_idx >= ROM_BLOQUES_JUGABLES:
+        return True
+    raw = _rom_bytes()
+    return raw[ch_idx * ROM_BLOQUE_TAM + 0x30] != 0
+
+
+def rom_shot_para_personaje(idx24: int, ch, altura_m: float, py_m: float,
+                            dx_abs: float, boton: str, sacando: bool,
+                            base_pot: float = -1.0) -> dict:
+    raw = _rom_bytes()
+    ch_idx = int(ch.get('idx', 0) if isinstance(ch, dict) else getattr(ch, 'idx', 0))
+    pot_key = 'serve' if sacando else 'power'
+    pot_val = float(ch.get(pot_key, 0.85) if isinstance(ch, dict) else getattr(ch, pot_key, 0.85))
+    spin_stat = float(ch.get('spin', 0.84) if isinstance(ch, dict) else getattr(ch, 'spin', 0.84))
+    es_custom = (ch_idx < 0 or ch_idx >= ROM_BLOQUES_JUGABLES)
+    v_slot = 4 if es_custom else (ch_idx % ROM_BLOQUES_JUGABLES)
+
+    if es_custom or base_pot <= 0.0:
+        pot_mul = max(0.72, min(1.32, 0.82 + 0.42 * ((pot_val - 0.70) / 0.28)))
+    else:
+        pot_mul = max(0.72, min(1.35, 1.0 + (pot_val - base_pot) * 1.4))
+
+    c_off = v_slot * ROM_BLOQUE_TAM
+    f_base = 26 * ROM_BLOQUE_TAM
+    fam0 = max(0, min(1, raw[c_off + 0x2B]))
+    fam1 = max(0, min(4, raw[c_off + 0x2C]))
+    fam2 = max(0, min(3, raw[c_off + 0x2D]))
+    fam3 = max(0, min(3, raw[c_off + 0x2E]))
+    fam4 = max(0, min(3, raw[c_off + 0x2F]))
+
+    if sacando or idx24 >= 22:
+        e_off = c_off + (0x0F if idx24 == 22 else 0x13)
+        tipo = 'service'
+    elif idx24 in (20, 21):
+        if dx_abs <= 0.42 and altura_m >= 1.75 and boton in ('A', 'Y'):
+            e_off = f_base + (40 + fam4) * 4
+            tipo = 'strobo'
+        else:
+            e_off = f_base + ((32 if idx24 == 20 else 36) + fam3) * 4
+            tipo = 'smash'
+    elif boton == 'X':
+        e_off = f_base + ((28 if py_m >= 6.5 else 24) + fam2) * 4
+        tipo = 'lob'
+    elif idx24 <= 3:
+        e_off = c_off + 0x17 + idx24 * 4
+        tipo = 'sensyu'
+    elif idx24 <= 7:
+        e_off = f_base + (idx24 - 4) * 4
+        tipo = 'kyoutuu'
+    elif idx24 <= 11:
+        e_off = f_base + ((4 if (idx24 & 1) == 0 else 8) + fam0) * 4
+        tipo = 'volley'
+    elif idx24 <= 15:
+        e_off = f_base + (17 + fam1) * 4
+        tipo = 'lvolley'
+    else:
+        e_off = f_base + (12 + fam1) * 4
+        tipo = 'hvolley'
+
+    spd_b = raw[e_off]
+    vz_b = raw[e_off + 1]
+    g1_b = raw[e_off + 2]
+    g2_b = raw[e_off + 3]
+
+    vz_raw = float((vz_b - 256) if vz_b >= 128 else vz_b) * 16.0
+    vz = vz_raw / 60.0
+    g1_r = float(g1_b)
+    g2_r = float(g2_b)
+    g1 = max(ROM_G_MIN, min(ROM_G_MAX, g1_r))
+    g2 = max(ROM_G_MIN, min(ROM_G_MAX, g2_r))
+    if g1_r > ROM_G_MAX and vz > 0.0:
+        vz *= math.sqrt(ROM_G_MAX / g1_r)
+
+    if tipo == 'service':
+        sp = float(spd_b) * ROM_ESCALA_SAQUE * pot_mul
+    elif tipo == 'strobo':
+        sp = (36.0 + max(0.0, float(spd_b) - 96.0) * 0.14) * pot_mul
+        vz = min(vz, -1.0)
+    elif tipo == 'smash':
+        sp = max(27.0, min(41.0, 29.0 + (float(spd_b) - 77.0) * 0.25)) * pot_mul
+    elif tipo == 'hvolley':
+        sp = min(38.0, float(spd_b) * 0.44) * pot_mul
+        vz = max(-0.6, vz)
+    elif tipo == 'lob':
+        sp = float(spd_b) * ROM_ESCALA_SPD
+        vz = max(11.5, vz)
+    else:
+        sp = float(spd_b) * ROM_ESCALA_SPD * pot_mul
+        vz = max(1.8, vz)
+
+    gd = g2 - g1
+    if tipo == 'lob':
+        spin_base = 8.0
+    elif tipo in ('smash', 'strobo'):
+        spin_base = 10.0
+    elif abs(gd) >= 3.0:
+        spin_base = gd * 0.85
+    else:
+        spin_base = -12.0 if boton == 'B' else 12.0
+    spin_val = spin_base * (0.75 + 0.50 * (spin_stat - 0.75) / 0.20)
+
+    return {
+        'speed': sp,
+        'vz': vz,
+        'g1': g1,
+        'g2': g2,
+        'spin': spin_val,
+        'tipo': tipo,
+        'spd_rom': spd_b,
+        'idx24': idx24,
+    }
